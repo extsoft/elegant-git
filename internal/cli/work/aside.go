@@ -261,8 +261,10 @@ func rollbackAside(root, aside string, moved []string, cause error) error {
 	return cause
 }
 
+// trackedPaths lists tracked paths relative to the worktree root. ls-files
+// otherwise lists only the current directory, relative to it.
 func trackedPaths() (map[string]bool, error) {
-	out, err := git.Output("ls-files", "-z")
+	out, err := gitFromRoot("ls-files", "-z")
 	if err != nil {
 		return nil, err
 	}

@@ -752,6 +752,78 @@ func TestRebaseRefusesIgnoredFromSubdirectory(t *testing.T) {
 	}
 }
 
+func TestRebaseFromSubdirectoryKeepsCommittedNewFiles(t *testing.T) {
+	r := newGitRepo(t)
+	r.branch("B", "main")
+	if err := os.MkdirAll(filepath.Join(r.dir, "infra", "prod"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(r.dir, ".config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.commit("infra", "infra/prod/main.tf", "tf\n")
+	r.commit("tool", ".config/tool.toml", "tool\n")
+	r.checkout("main")
+	r.commit("m1", "m", "main\n")
+	r.enter()
+	r.checkout("B")
+	if err := os.Chdir(filepath.Join(r.dir, "infra", "prod")); err != nil {
+		t.Fatal(err)
+	}
+	if err := rebaseOnto("main"); err != nil {
+		t.Fatal(err)
+	}
+	inside, err := os.ReadFile(filepath.Join(r.dir, "infra", "prod", "main.tf"))
+	if err != nil || string(inside) != "tf\n" {
+		t.Fatalf("inside %q err=%v", inside, err)
+	}
+	outside, err := os.ReadFile(filepath.Join(r.dir, ".config", "tool.toml"))
+	if err != nil || string(outside) != "tool\n" {
+		t.Fatalf("outside %q err=%v", outside, err)
+	}
+	gitDir := r.git("rev-parse", "--absolute-git-dir")
+	entries, err := os.ReadDir(filepath.Join(gitDir, "elegant-git", "aside"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("aside = %v", entries)
+	}
+}
+
+func TestRestoreUntrackedAsideKeepsTrackedCopyFromSubdirectory(t *testing.T) {
+	r := newGitRepo(t)
+	if err := os.MkdirAll(filepath.Join(r.dir, ".config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(r.dir, "infra", "prod"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.commit("tool", ".config/tool.toml", "tool\n")
+	aside := r.asidePath(".config/tool.toml")
+	if err := os.MkdirAll(filepath.Dir(aside), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(aside, []byte("stale\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.enter()
+	if err := os.Chdir(filepath.Join(r.dir, "infra", "prod")); err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreUntrackedAside(); err != nil {
+		t.Fatalf("err=%v", err)
+	}
+	live, err := os.ReadFile(filepath.Join(r.dir, ".config", "tool.toml"))
+	if err != nil || string(live) != "tool\n" {
+		t.Fatalf("destination %q err=%v", live, err)
+	}
+	kept, err := os.ReadFile(aside)
+	if err != nil || string(kept) != "stale\n" {
+		t.Fatalf("aside %q err=%v", kept, err)
+	}
+}
+
 func TestRebaseMovesUntrackedTargetFileAside(t *testing.T) {
 	r := newGitRepo(t)
 	r.branch("B", "main")
