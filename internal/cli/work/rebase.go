@@ -67,7 +67,9 @@ func asideAround(upstream, target string, restore bool, run func() error) error 
 		return err
 	}
 	if restore {
-		return restoreAside()
+		if err := restoreAside(); err != nil {
+			return &asideRestoreError{err: err}
+		}
 	}
 	return nil
 }

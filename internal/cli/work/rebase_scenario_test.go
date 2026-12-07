@@ -101,7 +101,8 @@ func (r *gitRepo) gitErr(args ...string) error {
 func (r *gitRepo) gitRaw(args ...string) (string, error) {
 	cmd := exec.Command(git.Executable(), args...)
 	cmd.Dir = r.dir
-	cmd.Env = append(os.Environ(), "GIT_EDITOR=true", "GIT_SEQUENCE_EDITOR=true")
+	withoutRepoEnv(cmd)
+	cmd.Env = append(cmd.Env, "GIT_EDITOR=true", "GIT_SEQUENCE_EDITOR=true")
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -1073,4 +1074,326 @@ func TestAcceptRefusesUntrackedCollisionBeforePrep(t *testing.T) {
 	if refs := r.gitAllow("for-each-ref", "refs/elegant-git/recovery"); refs != "" {
 		t.Fatalf("recovery %s", refs)
 	}
+}
+
+func seedStuckAsideCopies(r *gitRepo, bodies map[string]string) {
+	r.t.Helper()
+	for rel, body := range bodies {
+		aside := r.asidePath(rel)
+		if err := os.MkdirAll(filepath.Dir(aside), 0o755); err != nil {
+			r.t.Fatal(err)
+		}
+		if err := os.WriteFile(aside, []byte(body), 0o644); err != nil {
+			r.t.Fatal(err)
+		}
+	}
+}
+
+func TestRestoreAsideDropsIdenticalStuckCopies(t *testing.T) {
+	r := newGitRepo(t)
+	if err := os.MkdirAll(filepath.Join(r.dir, ".config", "mise"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(r.dir, "infra", "env", "prod"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.commit("tool", ".config/mise/config.toml", "tool\n")
+	r.commit("tf", "infra/env/prod/main.tf", "main\n")
+	r.branch("feature", "main")
+	r.commit("feat", "infra/env/prod/vars.tf", "vars\n")
+	r.checkout("main")
+	r.commit("upstream", "README", "upstream\n")
+	r.addOrigin("main", "feature")
+	r.checkout("feature")
+	seedStuckAsideCopies(r, map[string]string{
+		".config/mise/config.toml": "tool\n",
+		"infra/env/prod/main.tf":   "main\n",
+	})
+	r.enter()
+	r.setSource("feature", "main")
+	r.checkout("feature")
+	if err := os.Chdir(filepath.Join(r.dir, "infra", "env", "prod")); err != nil {
+		t.Fatal(err)
+	}
+	buf := captureText(t)
+	if err := pushLogic("feature", ""); err != nil {
+		t.Fatalf("err=%v", err)
+	}
+	if !strings.Contains(buf.String(), "Dropped 2 aside copies already in the worktree or history.") {
+		t.Fatalf("out=%q", buf.String())
+	}
+	gitDir := r.git("rev-parse", "--absolute-git-dir")
+	if _, err := os.Stat(filepath.Join(gitDir, "elegant-git", "aside")); !os.IsNotExist(err) {
+		t.Fatalf("aside remained: %v", err)
+	}
+}
+
+func TestRestoreAsideDropsOlderCommittedCopy(t *testing.T) {
+	r := newGitRepo(t)
+	r.commit("old", "kept", "old\n")
+	r.commit("new", "kept", "new\n")
+	r.branch("feature", "main")
+	r.commit("feat", "c", "c\n")
+	r.checkout("main")
+	r.commit("upstream", "README", "upstream\n")
+	r.checkout("feature")
+	seedStuckAsideCopies(r, map[string]string{"kept": "old\n"})
+	r.enter()
+	r.setSource("feature", "main")
+	r.checkout("feature")
+	buf := captureText(t)
+	if err := rebaseOnto("main"); err != nil {
+		t.Fatalf("err=%v", err)
+	}
+	if !strings.Contains(buf.String(), "Dropped 1 aside copies already in the worktree or history.") {
+		t.Fatalf("out=%q", buf.String())
+	}
+	body, err := os.ReadFile(filepath.Join(r.dir, "kept"))
+	if err != nil || string(body) != "new\n" {
+		t.Fatalf("kept %q err=%v", body, err)
+	}
+	if _, err := os.Stat(r.asidePath("kept")); !os.IsNotExist(err) {
+		t.Fatalf("aside remained: %v", err)
+	}
+}
+
+func TestRestoreAsideKeepsUncommittedCopyAndDropsExecBitOnly(t *testing.T) {
+	r := newGitRepo(t)
+	r.commit("kept", "kept", "from-main\n")
+	r.commit("bin", "bin.sh", "#!/bin/sh\necho ok\n")
+	r.branch("feature", "main")
+	r.commit("feat", "c", "c\n")
+	r.checkout("main")
+	r.commit("upstream", "README", "upstream\n")
+	r.checkout("feature")
+	asideKept := r.asidePath("kept")
+	asideBin := r.asidePath("bin.sh")
+	if err := os.MkdirAll(filepath.Dir(asideKept), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(asideKept, []byte("local\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(asideBin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(asideBin, []byte("#!/bin/sh\necho ok\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.enter()
+	r.setSource("feature", "main")
+	r.checkout("feature")
+	err := rebaseOnto("main")
+	if err == nil || !strings.Contains(err.Error(), "already exists") || !strings.Contains(err.Error(), "Compare that copy") {
+		t.Fatalf("err=%v", err)
+	}
+	if !strings.Contains(err.Error(), asideKept) {
+		t.Fatalf("err=%v", err)
+	}
+	if _, statErr := os.Stat(asideKept); statErr != nil {
+		t.Fatalf("unique copy missing: %v", statErr)
+	}
+	if _, statErr := os.Stat(asideBin); !os.IsNotExist(statErr) {
+		t.Fatalf("exec-bit copy remained: %v", statErr)
+	}
+	body, readErr := os.ReadFile(filepath.Join(r.dir, "kept"))
+	if readErr != nil || string(body) != "from-main\n" {
+		t.Fatalf("kept %q err=%v", body, readErr)
+	}
+}
+
+func TestRestoreAsideDropsAutocrlfCommittedCopy(t *testing.T) {
+	r := newGitRepo(t)
+	r.git("config", "core.autocrlf", "true")
+	r.write("notes.txt", "line\r\n")
+	r.git("add", "notes.txt")
+	r.git("commit", "-q", "-m", "crlf")
+	r.branch("feature", "main")
+	r.commit("feat", "c", "c\n")
+	r.checkout("main")
+	r.commit("upstream", "README", "upstream\n")
+	r.checkout("feature")
+	aside := r.asidePath("notes.txt")
+	if err := os.MkdirAll(filepath.Dir(aside), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(aside, []byte("line\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.enter()
+	r.setSource("feature", "main")
+	r.checkout("feature")
+	buf := captureText(t)
+	if err := rebaseOnto("main"); err != nil {
+		t.Fatalf("err=%v", err)
+	}
+	if !strings.Contains(buf.String(), "Dropped 1 aside copies already in the worktree or history.") {
+		t.Fatalf("out=%q", buf.String())
+	}
+	if _, err := os.Stat(aside); !os.IsNotExist(err) {
+		t.Fatalf("aside remained: %v", err)
+	}
+}
+
+func TestRestoreAsideDropsInLinkedWorktree(t *testing.T) {
+	clearRepoEnv(t)
+	r := newGitRepo(t)
+	r.commit("kept", "kept", "same\n")
+	r.branch("feature", "main")
+	r.commit("feat", "c", "c\n")
+	r.checkout("main")
+	r.commit("upstream", "README", "upstream\n")
+	wt := t.TempDir()
+	resolved, err := filepath.EvalSymlinks(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt = resolved
+	r.git("worktree", "add", "-q", wt, "feature")
+	cmd := exec.Command(git.Executable(), "rev-parse", "--absolute-git-dir")
+	cmd.Dir = wt
+	withoutRepoEnv(cmd)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git-dir: %v\n%s", err, out)
+	}
+	gitDir := strings.TrimSpace(string(out))
+	asidePath := filepath.Join(gitDir, "elegant-git", "aside", "kept")
+	if err := os.MkdirAll(filepath.Dir(asidePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(asidePath, []byte("same\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(wt)
+	git.Use(git.RealRunner{})
+	t.Setenv("ELEGANT_GIT_REPO_STATE_FILE", filepath.Join(gitDir, "elegant-git", "state.json"))
+	if err := config.SetBranchSourceBranch("feature", "main"); err != nil {
+		t.Fatal(err)
+	}
+	buf := captureText(t)
+	if err := rebaseOnto("main"); err != nil {
+		t.Fatalf("err=%v", err)
+	}
+	if !strings.Contains(buf.String(), "Dropped 1 aside copies already in the worktree or history.") {
+		t.Fatalf("out=%q", buf.String())
+	}
+	if _, err := os.Stat(asidePath); !os.IsNotExist(err) {
+		t.Fatalf("aside remained: %v", err)
+	}
+}
+
+func TestRestoreAsideKeepsGlobNamedPathUnlessCommittedLiterally(t *testing.T) {
+	r := newGitRepo(t)
+	r.commit("plain", "a.tf", "shared\n")
+	r.branch("feature", "main")
+	r.commit("feat", "c", "c\n")
+	r.checkout("main")
+	r.commit("upstream", "README", "upstream\n")
+	r.checkout("feature")
+	globPath := "*.tf"
+	r.write(globPath, "live\n")
+	aside := r.asidePath(globPath)
+	if err := os.MkdirAll(filepath.Dir(aside), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(aside, []byte("shared\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.enter()
+	r.setSource("feature", "main")
+	r.checkout("feature")
+	err := rebaseOnto("main")
+	if err == nil || !strings.Contains(err.Error(), "already exists") || !strings.Contains(err.Error(), "Compare that copy") {
+		t.Fatalf("err=%v", err)
+	}
+	if _, statErr := os.Stat(aside); statErr != nil {
+		t.Fatalf("glob-named aside copy was dropped: %v", statErr)
+	}
+	body, readErr := os.ReadFile(filepath.Join(r.dir, globPath))
+	if readErr != nil || string(body) != "live\n" {
+		t.Fatalf("destination %q err=%v", body, readErr)
+	}
+}
+
+func TestPushKeepsRebaseDidNotFinishWhenIgnoredBlocks(t *testing.T) {
+	r := newGitRepo(t)
+	r.branchWithIgnoredVendorAndConflict()
+	r.enter()
+	r.setSource("B", "main")
+	r.checkout("B")
+	buf := captureText(t)
+	err := pushLogic("B", "")
+	assertWorkflow(t, err)
+	if !strings.Contains(buf.String(), "rebase did not finish, and the remote was not updated") {
+		t.Fatalf("out=%q err=%v", buf.String(), err)
+	}
+	if !strings.Contains(buf.String(), "left in place") {
+		t.Fatalf("out=%q", buf.String())
+	}
+}
+
+func TestPostRebaseRestoreFailureOmitsRebaseDidNotFinish(t *testing.T) {
+	setup := func(t *testing.T) *gitRepo {
+		t.Helper()
+		r := newGitRepo(t)
+		r.commit("kept", "kept", "from-main\n")
+		r.branch("feature", "main")
+		r.commit("feat", "c", "c\n")
+		r.checkout("main")
+		r.commit("upstream", "README", "upstream\n")
+		r.checkout("feature")
+		seedStuckAsideCopies(r, map[string]string{"kept": "local\n"})
+		r.enter()
+		r.setSource("feature", "main")
+		r.checkout("feature")
+		return r
+	}
+
+	t.Run("push", func(t *testing.T) {
+		_ = setup(t)
+		err := pushLogic("feature", "")
+		if err == nil || !strings.Contains(err.Error(), "already exists") {
+			t.Fatalf("err=%v", err)
+		}
+		if strings.Contains(err.Error(), "rebase did not finish") {
+			t.Fatalf("err=%v", err)
+		}
+	})
+	t.Run("sync", func(t *testing.T) {
+		_ = setup(t)
+		err := syncLogic("", false)
+		if err == nil || !strings.Contains(err.Error(), "already exists") {
+			t.Fatalf("err=%v", err)
+		}
+		if strings.Contains(err.Error(), "rebase did not finish") {
+			t.Fatalf("err=%v", err)
+		}
+	})
+	t.Run("polish", func(t *testing.T) {
+		_ = setup(t)
+		t.Setenv("GIT_EDITOR", "true")
+		t.Setenv("GIT_SEQUENCE_EDITOR", "true")
+		err := polishBody()
+		if err == nil || !strings.Contains(err.Error(), "already exists") {
+			t.Fatalf("err=%v", err)
+		}
+		if strings.Contains(err.Error(), "rebase did not finish") {
+			t.Fatalf("err=%v", err)
+		}
+	})
+	t.Run("accept", func(t *testing.T) {
+		_ = setup(t)
+		var branch string
+		spec := acceptSpec(&branch)
+		cmd := newAcceptCommand()
+		cmd.SetContext(prompt.WithPrompter(context.Background(), prompt.NewNonInteractive()))
+		err := acceptRun(cmd, []string{"feature"}, spec)
+		if err == nil || !strings.Contains(err.Error(), "already exists") {
+			t.Fatalf("err=%v", err)
+		}
+		if strings.Contains(err.Error(), "rebase did not finish") {
+			t.Fatalf("err=%v", err)
+		}
+	})
 }

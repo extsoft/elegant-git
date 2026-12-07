@@ -98,6 +98,9 @@ func pushLogic(localBranch, remoteBranchArg string) error {
 			return annotate(err, "fetch failed before local history changed")
 		}
 		if err := rebaseOnto(config.FreshestBranchSourceBranch(localBranch)); err != nil {
+			if isAsideRestoreError(err) {
+				return err
+			}
 			return annotate(err, "rebase did not finish, and the remote was not updated")
 		}
 	}

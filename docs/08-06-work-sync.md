@@ -56,9 +56,12 @@ each such untracked file to `<repo>/.git/elegant-git/aside/`, keeping its relati
 ignored file is not moved. The command stops and leaves it in place. Files already in the aside
 are still restored when the destination is free. A new run does not delete an aside copy that is
 already there. It moves a file back when that command is done rebasing and checking out. If the
-destination is occupied, the aside copy stays. If the rebase stops, the files stay aside until it
-finishes through `work sync`, `work push`, `work accept`, or `work polish`. A rebase you finish
-or abort with plain Git is cleaned up the next time one of those commands rebases.
+destination is occupied, an aside copy that equals the worktree file, or whose content is already
+committed at that path in `HEAD` history, is dropped. Any other occupied destination keeps the
+copy; the error names that copy and tells you to compare and delete it. Empty aside folders are
+removed when nothing remains. If the rebase stops, the files stay aside until it finishes through
+`work sync`, `work push`, `work accept`, or `work polish`. A rebase you finish or abort with plain
+Git is cleaned up the next time one of those commands rebases.
 
 Protected branches are allowed. Syncing them does not commit or rewrite in the sense that
 `save` and `polish` refuse.

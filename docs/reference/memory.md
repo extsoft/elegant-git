@@ -69,9 +69,11 @@ source branch or detached commit, the phase, and the backup id. See
 overwrite, until that command finishes rebasing and checking out. Ignored files are not moved
 there. If one would be overwritten, the command stops and leaves it in place. An aside copy
 from an older run is still restored when its destination is free, and a new run does not
-delete a copy that is already there. Restoring an aside file stops if any destination already
-exists, a parent on that path is a symlink, or the path leaves the worktree. Nothing is moved,
-and the error names the aside path. Recovery is required before you move that copy yourself.
+delete a copy that is already there. When the destination is occupied, a regular-file copy that
+equals the worktree file, or whose blob is found in `HEAD` history at that path, is dropped.
+Other occupied destinations keep the copy; the error names that copy and says to compare and
+delete it. Restoring also stops if a parent on that path is a symlink or the path leaves the
+worktree. Empty aside folders are removed when nothing remains.
 
 ## Schema
 

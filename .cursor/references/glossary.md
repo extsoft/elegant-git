@@ -127,6 +127,12 @@ Notes: `repo sync` re-applies linked workspace settings to one or all tracked re
 
 CLI object for day-to-day branch workflow (start, save, list, polish, sync, push, switch, accept).
 
+### Aside
+
+Per-worktree store at `<git-dir>/elegant-git/aside/` for untracked files a rebase would otherwise refuse to overwrite.
+
+Notes: files keep their worktree-relative paths. Ignored files are not moved there. A copy is restored when its destination is free. An occupied destination drops a regular-file copy that equals the worktree file or whose content is committed at that path in `HEAD` history; otherwise the copy stays and the error names it.
+
 ### Dirty choice
 
 How `work start`, `work switch`, `work sync`, `work polish`, `work push`, `work accept`, `release new`, and `repo prune` handle uncommitted work: `carry`, `stash`, `discard`, or `cancel`.

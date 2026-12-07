@@ -1,6 +1,7 @@
 package work
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,12 +11,26 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/extsoft/elegant-git/internal/git"
 	memrepo "github.com/extsoft/elegant-git/internal/memory/repo"
 	"github.com/extsoft/elegant-git/internal/state"
 	"github.com/extsoft/elegant-git/internal/text"
 )
+
+// asideRestoreError marks a failure from restoreAside after a finished rebase.
+type asideRestoreError struct {
+	err error
+}
+
+func (e *asideRestoreError) Error() string { return e.err.Error() }
+func (e *asideRestoreError) Unwrap() error { return e.err }
+
+func isAsideRestoreError(err error) bool {
+	var e *asideRestoreError
+	return errors.As(err, &e)
+}
 
 const asideHint = "Files moved aside come back when the rebase finishes through eg work sync, push, accept, or polish."
 
@@ -151,15 +166,36 @@ func restoreAsideFiles(skipTracked bool) error {
 	if err != nil {
 		return err
 	}
+	dropped := 0
 	restored := 0
 	kept := 0
-	var pending []string
+	var remaining []string
 	for _, rel := range files {
-		if skipTracked && tracked[filepath.ToSlash(rel)] {
+		drop, err := droppableAsideCopy(root, aside, rel)
+		if err != nil {
+			return err
+		}
+		if drop {
+			if err := os.Remove(filepath.Join(aside, rel)); err != nil {
+				return err
+			}
+			dropped++
+			continue
+		}
+		remaining = append(remaining, rel)
+	}
+	var pending []string
+	for _, rel := range remaining {
+		slash := filepath.ToSlash(rel)
+		if skipTracked && tracked[slash] {
 			kept++
 			continue
 		}
 		if err := checkAsideDestination(root, aside, rel); err != nil {
+			if dropped > 0 {
+				_ = removeEmptyAsideDirs(aside)
+				text.InfoText(fmt.Sprintf("Dropped %d aside copies already in the worktree or history.", dropped))
+			}
 			return err
 		}
 		pending = append(pending, rel)
@@ -168,9 +204,15 @@ func restoreAsideFiles(skipTracked bool) error {
 	for _, rel := range pending {
 		dst := filepath.Join(root, rel)
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			if dropped > 0 {
+				text.InfoText(fmt.Sprintf("Dropped %d aside copies already in the worktree or history.", dropped))
+			}
 			return undoAsideRestore(root, aside, moved, err)
 		}
 		if err := os.Rename(filepath.Join(aside, rel), dst); err != nil {
+			if dropped > 0 {
+				text.InfoText(fmt.Sprintf("Dropped %d aside copies already in the worktree or history.", dropped))
+			}
 			return undoAsideRestore(root, aside, moved, err)
 		}
 		moved = append(moved, rel)
@@ -180,6 +222,13 @@ func restoreAsideFiles(skipTracked bool) error {
 		if err := os.RemoveAll(aside); err != nil {
 			return err
 		}
+	} else if dropped > 0 || restored > 0 {
+		if err := removeEmptyAsideDirs(aside); err != nil {
+			return err
+		}
+	}
+	if dropped > 0 {
+		text.InfoText(fmt.Sprintf("Dropped %d aside copies already in the worktree or history.", dropped))
 	}
 	if restored > 0 {
 		text.InfoText(fmt.Sprintf("Restored %d files from .git/elegant-git/aside.", restored))
@@ -187,9 +236,120 @@ func restoreAsideFiles(skipTracked bool) error {
 	return nil
 }
 
+func droppableAsideCopy(root, aside, rel string) (bool, error) {
+	slash := filepath.ToSlash(rel)
+	src := filepath.Join(aside, rel)
+	dst := filepath.Join(root, rel)
+	srcInfo, err := os.Lstat(src)
+	if err != nil {
+		return false, err
+	}
+	if !srcInfo.Mode().IsRegular() {
+		return false, nil
+	}
+	cleaned := filepath.Clean(rel)
+	parts := strings.Split(cleaned, string(os.PathSeparator))
+	cur := root
+	for _, part := range parts[:len(parts)-1] {
+		if part == "" || part == "." {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		parent, err := os.Lstat(cur)
+		if err != nil {
+			if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
+				return false, nil
+			}
+			return false, err
+		}
+		if parent.Mode()&os.ModeSymlink != 0 {
+			return false, nil
+		}
+		if !parent.IsDir() {
+			return false, nil
+		}
+	}
+	dstInfo, err := os.Lstat(dst)
+	if err != nil {
+		if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
+			return false, nil
+		}
+		return false, err
+	}
+	if !dstInfo.Mode().IsRegular() {
+		return false, nil
+	}
+	same, err := regularFilesEqual(src, dst)
+	if err != nil {
+		return false, err
+	}
+	if same {
+		return true, nil
+	}
+	blob, err := gitFromRoot("hash-object", "--path="+slash, src)
+	if err != nil {
+		return false, err
+	}
+	blob = strings.TrimSpace(blob)
+	if blob == "" {
+		return false, nil
+	}
+	out, err := gitFromRoot("log", "-1", "--find-object="+blob, "HEAD", "--", ":(top,literal)"+slash)
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(out) != "", nil
+}
+
+func regularFilesEqual(a, b string) (bool, error) {
+	ba, err := os.ReadFile(a)
+	if err != nil {
+		return false, err
+	}
+	bb, err := os.ReadFile(b)
+	if err != nil {
+		return false, err
+	}
+	return bytes.Equal(ba, bb), nil
+}
+
+func removeEmptyAsideDirs(aside string) error {
+	var dirs []string
+	err := filepath.WalkDir(aside, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			dirs = append(dirs, p)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	sort.Slice(dirs, func(i, j int) bool { return len(dirs[i]) > len(dirs[j]) })
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return err
+		}
+		if len(entries) > 0 {
+			continue
+		}
+		if err := os.Remove(dir); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
+}
+
 func checkAsideDestination(root, aside, rel string) error {
 	cleaned := filepath.Clean(rel)
 	slash := filepath.ToSlash(rel)
+	kept := filepath.Join(aside, filepath.FromSlash(rel))
 	if cleaned == "." || filepath.IsAbs(cleaned) || escapesWorktree(cleaned) {
 		return fmt.Errorf("refusing to restore %s because it leaves the worktree; the aside copy was kept at %s. Recovery is required", slash, aside)
 	}
@@ -212,7 +372,7 @@ func checkAsideDestination(root, aside, rel string) error {
 			return fmt.Errorf("refusing to restore %s because %s is a symlink; the aside copy was kept at %s. Recovery is required", slash, link, aside)
 		}
 		if i == len(parts)-1 {
-			return fmt.Errorf("refusing to restore %s because it already exists; the aside copy was kept at %s", slash, aside)
+			return fmt.Errorf("refusing to restore %s because it already exists; the aside copy was kept at %s. Compare that copy with the worktree file and delete the copy when you no longer need it", slash, kept)
 		}
 		if !info.IsDir() {
 			parent := filepath.ToSlash(filepath.Join(parts[:i+1]...))
