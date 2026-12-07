@@ -548,7 +548,7 @@ func RefuseIgnored(paths []string) error {
 }
 
 func replayAdds(from, to string) ([]string, error) {
-	out, err := git.Output("log", "-z", "--format=", "--name-only", "--diff-filter=A", "--no-renames", "--no-merges", from+".."+to)
+	out, err := gitFromRoot("log", "-z", "--format=", "--name-only", "--diff-filter=A", "--no-renames", "--no-merges", from+".."+to)
 	if err != nil {
 		return nil, err
 	}
@@ -650,7 +650,7 @@ func diffPaths(revs ...string) ([]string, error) {
 		args = append(args, strings.TrimSpace(oid))
 	}
 	args = append(args, "--")
-	out, err := git.Output(args...)
+	out, err := gitFromRoot(args...)
 	if err != nil {
 		msg := strings.TrimSpace(out)
 		if msg == "" {

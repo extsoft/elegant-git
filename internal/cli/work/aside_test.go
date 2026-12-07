@@ -30,8 +30,8 @@ func TestCollidingPathsFiltersTrackedAndMissing(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "café.txt"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m.Outputs["log -z --format= --name-only --diff-filter=A --no-renames --no-merges base..HEAD"] = "third_party/p/CHANGELOG.md\x00tracked.txt\x00missing.txt\x00café.txt\x00"
-	m.Outputs["diff -z --name-only --diff-filter=A --no-renames HEAD main"] = "from-target.txt\x00"
+	m.Outputs["-C "+root+" log -z --format= --name-only --diff-filter=A --no-renames --no-merges base..HEAD"] = "third_party/p/CHANGELOG.md\x00tracked.txt\x00missing.txt\x00café.txt\x00"
+	m.Outputs["-C "+root+" diff -z --name-only --diff-filter=A --no-renames HEAD main"] = "from-target.txt\x00"
 	m.Outputs["-C "+root+" ls-files -z"] = "tracked.txt\x00"
 	git.Use(m)
 	t.Cleanup(func() { git.Use(git.RealRunner{}) })

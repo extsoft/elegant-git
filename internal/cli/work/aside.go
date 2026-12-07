@@ -42,11 +42,11 @@ func upstreamFor(base, target string) string {
 }
 
 func collidingPaths(upstream, target string) ([]string, error) {
-	replay, err := git.Output("log", "-z", "--format=", "--name-only", "--diff-filter=A", "--no-renames", "--no-merges", upstream+"..HEAD")
+	replay, err := gitFromRoot("log", "-z", "--format=", "--name-only", "--diff-filter=A", "--no-renames", "--no-merges", upstream+"..HEAD")
 	if err != nil {
 		return nil, err
 	}
-	checkout, err := git.Output("diff", "-z", "--name-only", "--diff-filter=A", "--no-renames", "HEAD", target)
+	checkout, err := gitFromRoot("diff", "-z", "--name-only", "--diff-filter=A", "--no-renames", "HEAD", target)
 	if err != nil {
 		return nil, err
 	}

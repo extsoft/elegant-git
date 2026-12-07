@@ -753,6 +753,82 @@ func TestRebaseRefusesIgnoredFromSubdirectory(t *testing.T) {
 	}
 }
 
+func TestPushRefusesIgnoredOutsideCwdWhenDiffRelative(t *testing.T) {
+	r := newGitRepo(t)
+	if err := os.MkdirAll(filepath.Join(r.dir, "sub", "d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(r.dir, "other"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.write("sub/d/keep.txt", "keep\n")
+	r.write(".gitignore", "other/\n")
+	r.git("add", "sub/d/keep.txt", ".gitignore")
+	r.git("commit", "-q", "-m", "layout")
+	r.branch("feature", "main")
+	r.checkout("main")
+	r.write("other/gen.txt", "upstream\n")
+	r.git("add", "-f", "other/gen.txt")
+	r.git("commit", "-q", "-m", "gen")
+	r.addOrigin("main")
+	r.checkout("feature")
+	if err := os.MkdirAll(filepath.Join(r.dir, "other"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.write("other/gen.txt", "local ignored\n")
+	r.git("config", "diff.relative", "true")
+	r.enter()
+	r.setSource("feature", "origin/main")
+	if err := os.Chdir(filepath.Join(r.dir, "sub", "d")); err != nil {
+		t.Fatal(err)
+	}
+	buf := captureText(t)
+	err := pushLogic("feature", "")
+	assertWorkflow(t, err)
+	if !strings.Contains(buf.String(), "other/gen.txt would be overwritten. It was left in place.") {
+		t.Fatalf("out=%q err=%v", buf.String(), err)
+	}
+	body, readErr := os.ReadFile(filepath.Join(r.dir, "other", "gen.txt"))
+	if readErr != nil || string(body) != "local ignored\n" {
+		t.Fatalf("file %q err=%v", body, readErr)
+	}
+	if r.git("rev-parse", "--abbrev-ref", "HEAD") != "feature" {
+		t.Fatalf("head %s", r.git("rev-parse", "--abbrev-ref", "HEAD"))
+	}
+}
+
+func TestDiscardDropsEditOutsideCwdWhenDiffRelative(t *testing.T) {
+	r := newGitRepo(t)
+	if err := os.MkdirAll(filepath.Join(r.dir, "sub", "d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(r.dir, "other"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.write("sub/d/keep.txt", "keep\n")
+	r.write("other/note.txt", "kept\n")
+	r.git("add", "sub/d/keep.txt", "other/note.txt")
+	r.git("commit", "-q", "-m", "layout")
+	r.branch("feature", "main")
+	r.checkout("main")
+	r.write("other/note.txt", "edited\n")
+	r.git("config", "diff.relative", "true")
+	r.enter()
+	if err := os.Chdir(filepath.Join(r.dir, "sub", "d")); err != nil {
+		t.Fatal(err)
+	}
+	if err := runSwitchOpt(prompt.NewNonInteractive(), "discard", "", "feature"); err != nil {
+		t.Fatal(err)
+	}
+	body, readErr := os.ReadFile(filepath.Join(r.dir, "other", "note.txt"))
+	if readErr != nil || string(body) != "kept\n" {
+		t.Fatalf("note %q err=%v", body, readErr)
+	}
+	if r.git("rev-parse", "--abbrev-ref", "HEAD") != "feature" {
+		t.Fatalf("head %s", r.git("rev-parse", "--abbrev-ref", "HEAD"))
+	}
+}
+
 func TestRebaseFromSubdirectoryKeepsCommittedNewFiles(t *testing.T) {
 	r := newGitRepo(t)
 	r.branch("B", "main")

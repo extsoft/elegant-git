@@ -241,7 +241,7 @@ func planTracked() (keep, restore []string, kinds map[string]string, err error) 
 		if cached {
 			args = []string{"diff", "-z", "--cached", "--name-status", "--find-renames", "HEAD"}
 		}
-		out, err := git.Output(args...)
+		out, err := gitFromRoot(args...)
 		if err != nil {
 			msg := strings.TrimSpace(out)
 			if msg == "" {
