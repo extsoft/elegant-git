@@ -109,7 +109,7 @@ func TestUninitializedSubmoduleDoesNotBlockTrackedStash(t *testing.T) {
 	m := setupRecoveryRepo(t)
 	m.Outputs["version"] = "git version 2.54.0"
 	m.Outputs["symbolic-ref --quiet HEAD"] = "refs/heads/main"
-	m.Outputs["submodule status"] = "-deadbeef vendor/lib"
+	m.Outputs["-C /repo submodule status"] = "-deadbeef vendor/lib"
 	m.FailOn["diff-index --quiet HEAD"] = fmt.Errorf("dirty")
 	restoreID := recovery.NewID
 	recovery.NewID = func() (string, error) { return "abc", nil }
@@ -129,7 +129,7 @@ func TestDirtySubmoduleRefusesBeforeStash(t *testing.T) {
 	m := setupRecoveryRepo(t)
 	m.Outputs["version"] = "git version 2.54.0"
 	m.Outputs["symbolic-ref --quiet HEAD"] = "refs/heads/main"
-	m.Outputs["submodule status"] = "+deadbeef vendor/lib"
+	m.Outputs["-C /repo submodule status"] = "+deadbeef vendor/lib"
 	m.FailOn["diff-index --quiet HEAD"] = fmt.Errorf("dirty")
 
 	err := StashPipe(cmdid.ID{Command: "work", Action: "sync"}, func() error {

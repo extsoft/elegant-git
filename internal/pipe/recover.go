@@ -796,6 +796,27 @@ func captureSource() (string, bool, error) {
 	return oid, true, nil
 }
 
+func repoRoot() (string, error) {
+	out, err := git.Output("rev-parse", "--show-toplevel")
+	root := strings.TrimSpace(out)
+	if err != nil || root == "" {
+		msg := root
+		if msg == "" && err != nil {
+			msg = err.Error()
+		}
+		return "", fmt.Errorf("%s", msg)
+	}
+	return filepath.Clean(root), nil
+}
+
+func gitFromRoot(args ...string) (string, error) {
+	root, err := repoRoot()
+	if err != nil {
+		return "", err
+	}
+	return git.Output(append([]string{"-C", root}, args...)...)
+}
+
 func refuseUnsupported() error {
 	if state.IsBareRepository() {
 		return fmt.Errorf("backup preparation is not supported in a bare repository")
@@ -809,14 +830,14 @@ func refuseUnsupported() error {
 	if out, err := git.Output("config", "--local", "--get", "core.splitIndex"); err == nil && strings.EqualFold(strings.TrimSpace(out), "true") {
 		return fmt.Errorf("backup preparation does not support a split index")
 	}
-	unmerged, err := git.Output("ls-files", "-u")
+	unmerged, err := gitFromRoot("ls-files", "-u")
 	if err != nil {
 		return err
 	}
 	if strings.TrimSpace(unmerged) != "" && state.InProgressOperation() == "" {
 		return fmt.Errorf("backup preparation does not support unmerged index entries")
 	}
-	flagged, err := git.Output("ls-files", "-v")
+	flagged, err := gitFromRoot("ls-files", "-v")
 	if err != nil {
 		return err
 	}
@@ -839,7 +860,7 @@ func refuseUnsupported() error {
 			return fmt.Errorf("backup preparation does not support intent-to-add paths")
 		}
 	}
-	sub, err := git.Output("submodule", "status")
+	sub, err := gitFromRoot("submodule", "status")
 	if err != nil {
 		if !strings.Contains(sub, "no submodule mapping found") {
 			return fmt.Errorf("backup preparation cannot read submodule state: %w", err)
