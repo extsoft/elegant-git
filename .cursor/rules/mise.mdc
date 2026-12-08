@@ -1,5 +1,5 @@
 ---
-description: Use mise run fix and build only for agent work
+description: Use mise run fix, build, and test:benchmark for agent work
 alwaysApply: true
 ---
 
@@ -15,11 +15,13 @@ For **agent work**, use only:
 | `fix` | Lint/format/autofix via hk — run after code changes |
 | `build` | Produce `dist/eg` |
 | `docs-preview` | Serve `docs/` locally via Docker (Jekyll) |
+| `test:benchmark` | Sandboxed test benchmark — the only test command for agents |
 
 ```bash
 # ✅ Agent work
 mise run fix
 mise run build
+mise run test:benchmark
 
 # ❌ Never for agents (CI/humans only)
 mise run check
@@ -30,7 +32,8 @@ mise run install
 `release:artifacts` and `release:github` are maintainer-only. Do not run them
 unless the user explicitly asks.
 
-Do not run `go test`, `go build`, or hk check directly unless the user
+Agents may run `mise run test:benchmark` and no other test command. A full run exits 1 while tests still invoke git inside the repository. Do not run
+`go test`, `go build`, `mise run test`, or hk check directly unless the user
 explicitly asks. Prefer `mise run fix` then `mise run build` when verification
 is needed. Humans during development install with `mise run install` (default `~/.local/bin`, falls back to `~/bin`; override with `INSTALL_DIR`).
 

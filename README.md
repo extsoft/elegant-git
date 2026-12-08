@@ -50,6 +50,7 @@ something which should be quickly available, please propose changes here.
 - [Architecture](#architecture)
 - [Development environment](#development-environment)
 - [Checks and tests](#checks-and-tests)
+- [Sandbox benchmark](#sandbox-benchmark)
 - [Updating documentation](#updating-documentation)
 - [Releasing](#releasing)
 
@@ -81,7 +82,23 @@ Cobra tree (for example `work start`, `repo clone`).
 ### Checks and tests
 
 - Format and lint: `mise run fix` (CI runs `mise run check`)
-- Go tests: `mise run test`
+- Go tests: `mise run test` (humans and CI)
+
+### Sandbox benchmark
+
+`mise run test:benchmark` measures the test suite so it can be improved. It reports how
+long the tests take, which tests are slowest, and which tests aren't isolated from your
+working environment. The tests run in a throwaway environment, so measuring them is safe.
+
+The last line of the report is the result, for example
+`bench: median=243.58s target=30s result=FAIL`.
+
+- `PASS` — within the time target, and nothing leaked or changed
+- `REPORT` — slower than the target; the command still succeeds
+- `FAIL` — a test failed, git ran against the copy, or a file changed
+
+A full run fails today because some tests still call git inside the tree.
+`mise run test:benchmark -- --help` lists the options.
 
 ### Updating documentation
 

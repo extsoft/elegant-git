@@ -1,0 +1,11 @@
+[user]
+  name = Bench
+  email = bench@example.com
+[commit]
+  gpgsign = false
+[tag]
+  gpgsign = false
+[maintenance]
+  auto = false
+[gc]
+  auto = 0
