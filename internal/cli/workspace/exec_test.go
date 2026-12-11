@@ -17,6 +17,7 @@ import (
 	cliruntime "github.com/extsoft/elegant-git/internal/cli/runtime"
 	"github.com/extsoft/elegant-git/internal/memory/shared"
 	"github.com/extsoft/elegant-git/internal/prompt"
+	"github.com/extsoft/elegant-git/internal/testenv"
 	"github.com/spf13/cobra"
 )
 
@@ -24,7 +25,7 @@ func TestMain(m *testing.M) {
 	if os.Getenv("EG_EXEC_HELPER") == "1" {
 		os.Exit(runExecHelper())
 	}
-	os.Exit(m.Run())
+	testenv.Main(m)
 }
 
 func runExecHelper() int {

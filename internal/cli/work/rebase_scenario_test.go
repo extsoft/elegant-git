@@ -13,6 +13,7 @@ import (
 	"github.com/extsoft/elegant-git/internal/git"
 	"github.com/extsoft/elegant-git/internal/prompt"
 	"github.com/extsoft/elegant-git/internal/state"
+	"github.com/extsoft/elegant-git/internal/testenv"
 )
 
 func mergeTreeHelpOK(help string) bool {
@@ -101,7 +102,7 @@ func (r *gitRepo) gitErr(args ...string) error {
 func (r *gitRepo) gitRaw(args ...string) (string, error) {
 	cmd := exec.Command(git.Executable(), args...)
 	cmd.Dir = r.dir
-	withoutRepoEnv(cmd)
+	testenv.Isolate(cmd)
 	cmd.Env = append(cmd.Env, "GIT_EDITOR=true", "GIT_SEQUENCE_EDITOR=true")
 	out, err := cmd.CombinedOutput()
 	return string(out), err
@@ -1312,7 +1313,7 @@ func TestRestoreAsideDropsAutocrlfCommittedCopy(t *testing.T) {
 }
 
 func TestRestoreAsideDropsInLinkedWorktree(t *testing.T) {
-	clearRepoEnv(t)
+	testenv.UnsetRepoEnv(t)
 	r := newGitRepo(t)
 	r.commit("kept", "kept", "same\n")
 	r.branch("feature", "main")
@@ -1328,7 +1329,7 @@ func TestRestoreAsideDropsInLinkedWorktree(t *testing.T) {
 	r.git("worktree", "add", "-q", wt, "feature")
 	cmd := exec.Command(git.Executable(), "rev-parse", "--absolute-git-dir")
 	cmd.Dir = wt
-	withoutRepoEnv(cmd)
+	testenv.Isolate(cmd)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git-dir: %v\n%s", err, out)

@@ -18,6 +18,7 @@ import (
 	"github.com/extsoft/elegant-git/internal/prompt"
 	"github.com/extsoft/elegant-git/internal/recovery"
 	"github.com/extsoft/elegant-git/internal/state"
+	"github.com/extsoft/elegant-git/internal/testenv"
 	"github.com/spf13/cobra"
 )
 
@@ -64,7 +65,7 @@ func TestBareEgOutsideRepoPrintsHelp(t *testing.T) {
 	dir := t.TempDir()
 	cmd := exec.Command(bin)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_CEILING_DIRECTORIES="+dir)
+	cmd.Env = testenv.Environ("GIT_CEILING_DIRECTORIES=" + dir)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("bare eg: %v\n%s", err, out)
@@ -681,7 +682,9 @@ func TestNoWorkflowsFlagAccepted(t *testing.T) {
 
 func TestObjectGroupHelpHook(t *testing.T) {
 	bin := buildTestBinary(t)
-	out, err := exec.Command(bin, "hook").Output()
+	cmd := exec.Command(bin, "hook")
+	cmd.Dir = testenv.Repo(t).Dir
+	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("hook: %v", err)
 	}
@@ -774,19 +777,18 @@ func TestLegacyShimStartWork(t *testing.T) {
 var egTestBinary string
 
 func TestMain(m *testing.M) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "module root: %v\n", err)
+		os.Exit(1)
+	}
 	dir, err := os.MkdirTemp("", "eg-cli-test-")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "test binary dir: %v\n", err)
 		os.Exit(1)
 	}
 	bin := filepath.Join(dir, "eg")
-	root, err := filepath.Abs("../..")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "module root: %v\n", err)
-		os.RemoveAll(dir)
-		os.Exit(1)
-	}
-	cmd := exec.Command("go", "build", "-o", bin, "./cmd/eg")
+	cmd := exec.Command("go", "build", "-buildvcs=false", "-o", bin, "./cmd/eg")
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -795,15 +797,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	egTestBinary = bin
-	cfg := filepath.Join(dir, "gitconfig")
-	if err := os.WriteFile(cfg, []byte(hermeticGitConfig), 0o644); err != nil {
-		fmt.Fprintf(os.Stderr, "git config: %v\n", err)
-		os.RemoveAll(dir)
-		os.Exit(1)
-	}
-	os.Setenv("GIT_CONFIG_GLOBAL", cfg)
-	os.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	code := m.Run()
+	code := testenv.Run(m)
 	os.RemoveAll(dir)
 	os.Exit(code)
 }
@@ -837,28 +831,11 @@ func TestNestedInvocationSkipsRecoveryGuard(t *testing.T) {
 	}
 }
 
-const hermeticGitConfig = `[user]
-	name = Test
-	email = test@example.com
-[commit]
-	gpgsign = false
-[maintenance]
-	auto = false
-[gc]
-	auto = 0
-`
-
 func buildTestBinary(t *testing.T) string {
 	t.Helper()
 	stateDir := t.TempDir()
 	t.Setenv("ELEGANT_GIT_STATE_FILE", filepath.Join(stateDir, "state.json"))
 	t.Setenv("ELEGANT_GIT_REPO_STATE_FILE", filepath.Join(stateDir, "repo-state.json"))
-	cfg := filepath.Join(stateDir, "gitconfig")
-	if err := os.WriteFile(cfg, []byte(hermeticGitConfig), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("ELEGANT_GIT_DEPTH", "")
 	return egTestBinary
 }

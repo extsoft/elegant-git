@@ -612,6 +612,8 @@ func TestDoctorHealthy(t *testing.T) {
 }
 
 func TestDoctorRequiresNameNonInteractive(t *testing.T) {
+	git.Use(git.NewMemoryRunner())
+	t.Cleanup(func() { git.Use(git.RealRunner{}) })
 	dir := t.TempDir()
 	t.Setenv("ELEGANT_GIT_STATE_FILE", filepath.Join(dir, "state.json"))
 	s, err := shared.Load()

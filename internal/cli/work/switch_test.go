@@ -17,6 +17,7 @@ import (
 	"github.com/extsoft/elegant-git/internal/git"
 	memrepo "github.com/extsoft/elegant-git/internal/memory/repo"
 	"github.com/extsoft/elegant-git/internal/prompt"
+	"github.com/extsoft/elegant-git/internal/testenv"
 	"github.com/spf13/cobra"
 )
 
@@ -752,11 +753,11 @@ func TestSwitchM26UnbornAndBare(t *testing.T) {
 	t.Run("bare", func(t *testing.T) {
 		bare := t.TempDir()
 		cmd := exec.Command(git.Executable(), "init", "--bare", "-q", "-b", "main", bare)
-		withoutRepoEnv(cmd)
+		testenv.Isolate(cmd)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("bare: %v\n%s", err, out)
 		}
-		clearRepoEnv(t)
+		testenv.UnsetRepoEnv(t)
 		t.Chdir(bare)
 		git.Use(git.RealRunner{})
 		t.Cleanup(func() { git.Use(git.RealRunner{}) })
@@ -899,7 +900,7 @@ func newUnborn(t *testing.T) *swRepo {
 
 func (r *swRepo) enter() {
 	r.t.Helper()
-	clearRepoEnv(r.t)
+	testenv.UnsetRepoEnv(r.t)
 	r.t.Chdir(r.dir)
 	git.Use(git.RealRunner{})
 	r.t.Cleanup(func() { git.Use(git.RealRunner{}) })
@@ -923,7 +924,7 @@ func (r *swRepo) gitAllow(args ...string) error {
 func (r *swRepo) gitRaw(args ...string) (string, error) {
 	cmd := exec.Command(git.Executable(), args...)
 	cmd.Dir = r.dir
-	withoutRepoEnv(cmd)
+	testenv.Isolate(cmd)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -973,7 +974,7 @@ func (r *swRepo) pushRemoteFlag(name string, upstream bool, branches ...string) 
 	r.t.Helper()
 	bare := r.t.TempDir()
 	cmd := exec.Command(git.Executable(), "init", "--bare", "-q", "-b", "main", bare)
-	withoutRepoEnv(cmd)
+	testenv.Isolate(cmd)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		r.t.Fatalf("bare: %v\n%s", err, out)
 	}
@@ -1025,34 +1026,9 @@ func gitDir(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	cmd := exec.Command(git.Executable(), args...)
 	cmd.Dir = dir
-	withoutRepoEnv(cmd)
+	testenv.Isolate(cmd)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
-	}
-}
-
-func withoutRepoEnv(cmd *exec.Cmd) {
-	env := make([]string, 0, len(os.Environ()))
-	for _, e := range os.Environ() {
-		if strings.HasPrefix(e, "GIT_DIR=") || strings.HasPrefix(e, "GIT_WORK_TREE=") || strings.HasPrefix(e, "GIT_INDEX_FILE=") {
-			continue
-		}
-		env = append(env, e)
-	}
-	cmd.Env = env
-}
-
-func clearRepoEnv(t *testing.T) {
-	t.Helper()
-	for _, key := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"} {
-		val, ok := os.LookupEnv(key)
-		if !ok {
-			continue
-		}
-		if err := os.Unsetenv(key); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.Setenv(key, val) })
 	}
 }
 

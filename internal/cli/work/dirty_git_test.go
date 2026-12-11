@@ -689,6 +689,7 @@ func TestCarryDetachedHookNamesOID(t *testing.T) {
 	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 3\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	r.git("config", "core.hooksPath", filepath.Join(r.dir, ".git", "hooks"))
 	r.enter()
 	err := runSwitchOpt(prompt.NewNonInteractive(), "carry", "", "feat")
 	if err == nil {
@@ -755,6 +756,7 @@ func TestCarryPostCheckoutHookNamesOID(t *testing.T) {
 	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 3\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	r.git("config", "core.hooksPath", filepath.Join(r.dir, ".git", "hooks"))
 	r.enter()
 	err := runSwitchOpt(prompt.NewNonInteractive(), "carry", "", "feat")
 	if err == nil || !strings.Contains(err.Error(), "stay in the stash") {

@@ -1079,6 +1079,15 @@ func TestSaveProtectedNonTTYDoesNotStart(t *testing.T) {
 }
 
 func saveProtectedNonTTYChild() {
+	dir := os.Getenv("EG_SAVE_REPO")
+	if dir == "" {
+		fmt.Fprintln(os.Stderr, "EG_SAVE_REPO is required")
+		os.Exit(1)
+	}
+	if err := os.Chdir(dir); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	cmd := newSaveCommand()
 	cmd.SetContext(context.Background())
 	var target string

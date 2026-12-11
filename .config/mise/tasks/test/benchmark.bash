@@ -21,7 +21,9 @@
 # --enforce. FAIL is a test failure, a leak, or a change to the sandbox, the
 # temp home, or the launch repo (status, diff, diff --cached, refs, stash).
 #
-# New eg-gitconfig-* and eg-cli-test-* directories in TMPDIR are removed.
+# go test passes -buildvcs=false so the toolchain does not read the sandbox
+# while it links test binaries. New eg-gitconfig-*, eg-cli-test-*, and
+# eg-testenv-* directories in TMPDIR are removed.
 # TMPDIR itself is not redirected.
 #
 # Recorded 2026-12-08 on this machine, while the bench still copied
@@ -350,7 +352,7 @@ cd "${repo}"
 
 load_start=$(read_load || true)
 echo "bench: warming up" >&2
-go test -count=1 -run '^$' "${pkg_args[@]}"
+go test -count=1 -buildvcs=false -run '^$' "${pkg_args[@]}"
 : >"${sandbox}/gitcalls.log"
 
 i=1
@@ -358,7 +360,7 @@ while [[ ${i} -le ${runs} ]]; do
   echo "bench: run ${i}/${runs}" >&2
   start=$("${sandbox}/bin/benchtool" now)
   set +e
-  go test -count=1 -json "${pkg_args[@]}" >"${sandbox}/run-${i}.json" 2>"${sandbox}/run-${i}.err"
+  go test -count=1 -buildvcs=false -json "${pkg_args[@]}" >"${sandbox}/run-${i}.json" 2>"${sandbox}/run-${i}.err"
   rc=$?
   set -e
   end=$("${sandbox}/bin/benchtool" now)
@@ -375,7 +377,7 @@ while IFS= read -r path; do
   [[ -n ${path} ]] || continue
   name=$(basename -- "${path}")
   case ${name} in
-  eg-gitconfig-* | eg-cli-test-*)
+  eg-gitconfig-* | eg-cli-test-* | eg-testenv-*)
     rm -rf -- "${path}"
     printf '%s\n' "${name}" >>"${sandbox}/tmp-removed"
     ;;

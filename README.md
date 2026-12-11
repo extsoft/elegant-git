@@ -90,14 +90,13 @@ Cobra tree (for example `work start`, `repo clone`).
 long the tests take, which tests are slowest, and which tests aren't isolated from your
 working environment. The tests run in a throwaway environment, so measuring them is safe.
 
-The last line of the report is the result, for example
-`bench: median=243.58s target=30s result=FAIL`.
+The last line of the report is `bench: median=…s target=30s result=PASS|REPORT|FAIL`.
 
 - `PASS` — within the time target, and nothing leaked or changed
 - `REPORT` — slower than the target; the command still succeeds
 - `FAIL` — a test failed, git ran against the copy, or a file changed
 
-A full run fails today because some tests still call git inside the tree.
+The benchmark fails when a git command still runs against the sandbox copy.
 `mise run test:benchmark -- --help` lists the options.
 
 ### Updating documentation

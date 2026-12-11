@@ -11,6 +11,7 @@ import (
 
 	"github.com/extsoft/elegant-git/internal/git"
 	"github.com/extsoft/elegant-git/internal/prompt"
+	"github.com/extsoft/elegant-git/internal/testenv"
 )
 
 func TestRemoteBranchesMatching(t *testing.T) {
@@ -478,14 +479,7 @@ func TestTrackRealRepo(t *testing.T) {
 		t.Helper()
 		cmd := exec.Command(git.Executable(), args...)
 		cmd.Dir = dir
-		env := make([]string, 0, len(os.Environ()))
-		for _, e := range os.Environ() {
-			if strings.HasPrefix(e, "GIT_DIR=") || strings.HasPrefix(e, "GIT_WORK_TREE=") {
-				continue
-			}
-			env = append(env, e)
-		}
-		cmd.Env = env
+		testenv.Isolate(cmd)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
@@ -514,6 +508,7 @@ func TestTrackRealRepo(t *testing.T) {
 	tagTopic := gitAt(clone, "rev-parse", "refs/tags/topic")
 	tagRemote := gitAt(clone, "rev-parse", "refs/tags/origin/topic")
 
+	t.Chdir(clone)
 	t.Setenv("GIT_DIR", filepath.Join(clone, ".git"))
 	t.Setenv("GIT_WORK_TREE", clone)
 	git.Use(git.RealRunner{})

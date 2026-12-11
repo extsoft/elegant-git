@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/extsoft/elegant-git/internal/testenv"
 )
 
 func TestLegacyProfileAliasRecordsDeprecation(t *testing.T) {
@@ -18,7 +20,7 @@ func TestLegacyProfileAliasRecordsDeprecation(t *testing.T) {
 	}
 	cmd := exec.Command(bin, "profile", "status")
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "ELEGANT_GIT_STATE_FILE="+state)
+	cmd.Env = testenv.Environ("ELEGANT_GIT_STATE_FILE=" + state)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	_ = cmd.Run()
@@ -39,7 +41,7 @@ func TestLegacyWorkspaceStatusAliasRecordsDeprecation(t *testing.T) {
 	}
 	cmd := exec.Command(bin, "workspace", "status")
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "ELEGANT_GIT_STATE_FILE="+state)
+	cmd.Env = testenv.Environ("ELEGANT_GIT_STATE_FILE=" + state)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	_ = cmd.Run()
@@ -59,7 +61,8 @@ func TestLegacyWorkspaceCreateAliasRecordsDeprecation(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(bin, "--non-interactive", "workspace", "create", "dz", "D", "d@x.com")
-	cmd.Env = append(os.Environ(), "ELEGANT_GIT_STATE_FILE="+state)
+	cmd.Dir = testenv.Repo(t).Dir
+	cmd.Env = testenv.Environ("ELEGANT_GIT_STATE_FILE=" + state)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	_ = cmd.Run()
@@ -79,7 +82,8 @@ func TestLegacyMemoryProfilesAliasParsesFormat(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(bin, "memory", "profiles", "--format=json")
-	cmd.Env = append(os.Environ(), "ELEGANT_GIT_STATE_FILE="+state)
+	cmd.Dir = testenv.Repo(t).Dir
+	cmd.Env = testenv.Environ("ELEGANT_GIT_STATE_FILE=" + state)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -115,7 +119,7 @@ func TestLegacyGitAndMemoryAliasRecordsDeprecation(t *testing.T) {
 		t.Run(tc.surface, func(t *testing.T) {
 			cmd := exec.Command(bin, tc.args...)
 			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "ELEGANT_GIT_STATE_FILE="+state, "ELEGANT_GIT_NON_INTERACTIVE=1")
+			cmd.Env = testenv.Environ("ELEGANT_GIT_STATE_FILE="+state, "ELEGANT_GIT_NON_INTERACTIVE=1")
 			var stderr bytes.Buffer
 			cmd.Stderr = &stderr
 			_ = cmd.Run()
@@ -148,7 +152,7 @@ func TestLegacyStatusAliasRecordsDeprecation(t *testing.T) {
 		t.Run(tc.object, func(t *testing.T) {
 			cmd := exec.Command(bin, tc.object, "status")
 			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "ELEGANT_GIT_STATE_FILE="+state)
+			cmd.Env = testenv.Environ("ELEGANT_GIT_STATE_FILE=" + state)
 			var stdout, stderr bytes.Buffer
 			cmd.Stdout = &stdout
 			cmd.Stderr = &stderr

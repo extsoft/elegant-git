@@ -14,6 +14,7 @@ import (
 	"github.com/extsoft/elegant-git/internal/git"
 	"github.com/extsoft/elegant-git/internal/prompt"
 	"github.com/extsoft/elegant-git/internal/recovery"
+	"github.com/extsoft/elegant-git/internal/testenv"
 	"github.com/extsoft/elegant-git/internal/text"
 )
 
@@ -196,7 +197,7 @@ type pruneGit struct {
 
 func newPruneRepo(t *testing.T) *pruneGit {
 	t.Helper()
-	unsetPruneGitEnv(t)
+	testenv.UnsetRepoEnv(t)
 	dir := t.TempDir()
 	r := &pruneGit{t: t, dir: dir}
 	r.git("init", "-q", "-b", "main")
@@ -271,7 +272,7 @@ func (r *pruneGit) git(args ...string) string {
 	r.t.Helper()
 	cmd := exec.Command(git.Executable(), args...)
 	cmd.Dir = r.dir
-	cmd.Env = append(pruneGitEnv(os.Environ()), "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=t@example.com")
+	cmd.Env = append(testenv.Scrub(os.Environ()), "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=t@example.com")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		r.t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
@@ -286,55 +287,6 @@ func (r *pruneGit) write(name, body string) {
 	}
 }
 
-func unsetPruneGitEnv(t *testing.T) {
-	t.Helper()
-	prev := map[string]string{}
-	for _, key := range pruneGitEnvKeys {
-		val, ok := os.LookupEnv(key)
-		if !ok {
-			continue
-		}
-		prev[key] = val
-		if err := os.Unsetenv(key); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Cleanup(func() {
-		for key, val := range prev {
-			_ = os.Setenv(key, val)
-		}
-	})
-}
-
-func pruneGitEnv(env []string) []string {
-	out := make([]string, 0, len(env))
-	for _, entry := range env {
-		key, _, _ := strings.Cut(entry, "=")
-		skip := false
-		for _, name := range pruneGitEnvKeys {
-			if key == name {
-				skip = true
-				break
-			}
-		}
-		if !skip {
-			out = append(out, entry)
-		}
-	}
-	return out
-}
-
-var pruneGitEnvKeys = []string{
-	"GIT_DIR",
-	"GIT_WORK_TREE",
-	"GIT_INDEX_FILE",
-	"GIT_COMMON_DIR",
-	"GIT_PREFIX",
-	"GIT_OBJECT_DIRECTORY",
-	"GIT_ALTERNATE_OBJECT_DIRECTORIES",
-	"GIT_NAMESPACE",
-}
-
 func (r *pruneGit) head() string {
 	return r.git("rev-parse", "--abbrev-ref", "HEAD")
 }
@@ -343,7 +295,7 @@ func (r *pruneGit) gitAllow(args ...string) (string, error) {
 	r.t.Helper()
 	cmd := exec.Command(git.Executable(), args...)
 	cmd.Dir = r.dir
-	cmd.Env = append(pruneGitEnv(os.Environ()), "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=t@example.com")
+	cmd.Env = append(testenv.Scrub(os.Environ()), "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=t@example.com")
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -532,7 +484,7 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command(git.Executable(), args...)
 	cmd.Dir = dir
-	cmd.Env = append(pruneGitEnv(os.Environ()), "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=t@example.com")
+	cmd.Env = append(testenv.Scrub(os.Environ()), "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=t@example.com")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)

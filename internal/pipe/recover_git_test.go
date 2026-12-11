@@ -13,6 +13,7 @@ import (
 	"github.com/extsoft/elegant-git/internal/git"
 	cmdmem "github.com/extsoft/elegant-git/internal/memory/cmd"
 	"github.com/extsoft/elegant-git/internal/recovery"
+	"github.com/extsoft/elegant-git/internal/testenv"
 	"github.com/extsoft/elegant-git/internal/text"
 )
 
@@ -1486,7 +1487,7 @@ type pipeRepo struct {
 
 func newPipeRepo(t *testing.T) *pipeRepo {
 	t.Helper()
-	unsetGitLocalEnv(t)
+	testenv.UnsetRepoEnv(t)
 	dir := t.TempDir()
 	r := &pipeRepo{t: t, dir: dir}
 	r.git("init", "-q", "-b", "main")
@@ -1521,7 +1522,7 @@ func (r *pipeRepo) gitErr(args ...string) error {
 func (r *pipeRepo) gitRaw(args ...string) (string, error) {
 	cmd := exec.Command(git.Executable(), args...)
 	cmd.Dir = r.dir
-	cmd.Env = append(withoutGitLocalEnv(os.Environ()), "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=t@example.com")
+	cmd.Env = append(testenv.Scrub(os.Environ()), "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=t@example.com")
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -1544,58 +1545,6 @@ func (r *pipeRepo) read(name string) string {
 		r.t.Fatal(err)
 	}
 	return string(body)
-}
-
-func unsetGitLocalEnv(t *testing.T) {
-	t.Helper()
-	prev := map[string]string{}
-	for _, key := range gitLocalEnvKeys {
-		val, ok := os.LookupEnv(key)
-		if !ok {
-			continue
-		}
-		prev[key] = val
-		if err := os.Unsetenv(key); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Cleanup(func() {
-		for key, val := range prev {
-			_ = os.Setenv(key, val)
-		}
-	})
-}
-
-func withoutGitLocalEnv(env []string) []string {
-	out := make([]string, 0, len(env))
-	for _, entry := range env {
-		key, _, _ := strings.Cut(entry, "=")
-		if gitLocalEnvKey(key) {
-			continue
-		}
-		out = append(out, entry)
-	}
-	return out
-}
-
-func gitLocalEnvKey(key string) bool {
-	for _, name := range gitLocalEnvKeys {
-		if key == name {
-			return true
-		}
-	}
-	return false
-}
-
-var gitLocalEnvKeys = []string{
-	"GIT_DIR",
-	"GIT_WORK_TREE",
-	"GIT_INDEX_FILE",
-	"GIT_COMMON_DIR",
-	"GIT_PREFIX",
-	"GIT_OBJECT_DIRECTORY",
-	"GIT_ALTERNATE_OBJECT_DIRECTORIES",
-	"GIT_NAMESPACE",
 }
 
 func (r *pipeRepo) commonDir(t *testing.T) string {

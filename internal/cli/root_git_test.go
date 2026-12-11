@@ -155,8 +155,10 @@ func mustFind(t *testing.T, args ...string) *cobra.Command {
 
 func initBareWorktree(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "repo")
 	cmd := exec.Command(git.Executable(), "init", "-q", "-b", "main", dir)
+	cmd.Dir = parent
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("init: %v\n%s", err, out)
 	}

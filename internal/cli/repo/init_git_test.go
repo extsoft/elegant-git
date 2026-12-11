@@ -14,6 +14,7 @@ import (
 	memrepo "github.com/extsoft/elegant-git/internal/memory/repo"
 	"github.com/extsoft/elegant-git/internal/memory/shared"
 	"github.com/extsoft/elegant-git/internal/prompt"
+	"github.com/extsoft/elegant-git/internal/testenv"
 	"github.com/extsoft/elegant-git/internal/workflows"
 	"github.com/spf13/cobra"
 )
@@ -425,18 +426,7 @@ func TestRealGitInitRefusesIndexStagedBeforeHeadMoves(t *testing.T) {
 
 func setupInitGit(t *testing.T) {
 	t.Helper()
-	for _, key := range []string{
-		"GIT_DIR",
-		"GIT_WORK_TREE",
-		"GIT_INDEX_FILE",
-		"GIT_COMMON_DIR",
-		"GIT_PREFIX",
-		"GIT_OBJECT_DIRECTORY",
-		"GIT_ALTERNATE_OBJECT_DIRECTORIES",
-		"GIT_NAMESPACE",
-	} {
-		unsetenv(t, key)
-	}
+	testenv.UnsetRepoEnv(t)
 	cfg := filepath.Join(t.TempDir(), "gitconfig")
 	if err := os.WriteFile(cfg, []byte("[init]\n\tdefaultBranch = main\n[advice]\n\tdefaultBranchName = false\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -453,21 +443,6 @@ func setupInitGit(t *testing.T) {
 	t.Setenv("GIT_TERMINAL_PROMPT", "0")
 	git.Use(git.RealRunner{})
 	t.Cleanup(func() { git.Use(git.RealRunner{}) })
-}
-
-func unsetenv(t *testing.T, key string) {
-	t.Helper()
-	prev, ok := os.LookupEnv(key)
-	if err := os.Unsetenv(key); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if ok {
-			_ = os.Setenv(key, prev)
-		} else {
-			_ = os.Unsetenv(key)
-		}
-	})
 }
 
 func saveWorkspace(t *testing.T, name, user, email string) {
