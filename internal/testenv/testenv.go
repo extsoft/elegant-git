@@ -2,7 +2,8 @@
 //
 // Every test package calls Main or Run from TestMain. That moves the process into a
 // temporary directory, points HOME and git's global config at that tree, and clears the
-// repository variables git exports into hooks.
+// repository variables git exports into hooks. Shards runs one package's tests in
+// several of those processes.
 package testenv
 
 import (
@@ -14,28 +15,47 @@ import (
 	"testing"
 )
 
-// Option adjusts Run. T2 defines no options; a non-nil option is rejected so a later
-// caller cannot think an unimplemented setting took effect.
+// Option adjusts Run.
 type Option func(*options)
 
-type options struct{}
+type options struct {
+	shardN int
+}
+
+// Shards runs this package's tests in several processes on a full run.
+// n is the preferred process count. EG_TEST_SHARDS overrides it, and the result
+// is capped at half the CPUs (at least one). EG_TEST_SHARDS=1 stays in this process.
+// A focused run also stays here: -test.run, -test.list, -test.bench, -test.fuzz,
+// -test.coverprofile, -test.gocoverdir (go test -cover), -test.cpuprofile, and
+// -test.memprofile. Each child isolates itself.
+func Shards(n int) Option {
+	return func(o *options) {
+		o.shardN = n
+	}
+}
 
 // Main runs m inside the hermetic environment and exits with its status.
-func Main(m *testing.M) {
-	os.Exit(Run(m))
+func Main(m *testing.M, opts ...Option) {
+	os.Exit(Run(m, opts...))
 }
 
 // Run prepares the hermetic environment, runs m, and removes the temporary root.
+// Shards may run the tests in child processes instead. Each child prepares its own root.
 func Run(m *testing.M, opts ...Option) int {
+	var cfg options
 	for _, opt := range opts {
-		if opt == nil {
-			continue
+		if opt != nil {
+			opt(&cfg)
 		}
-		var cfg options
-		opt(&cfg)
-		fmt.Fprintf(os.Stderr, "testenv: options are not supported\n")
-		return 1
 	}
+	if cfg.shardN > 0 {
+		if code, handled := maybeShard(cfg.shardN); handled {
+			return code
+		}
+	}
+	// Children inherit the marker that stopped them from sharding again.
+	// Tests should not observe it.
+	_ = os.Unsetenv(shardChildEnv)
 	cleanup, err := Prepare()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "testenv: %s\n", err)

@@ -37,6 +37,8 @@ func main() {
 		fmt.Println(time.Now().UnixNano())
 	case "analyze":
 		os.Exit(cmdAnalyze(os.Args[2:]))
+	case "weights":
+		os.Exit(cmdWeights(os.Args[2:]))
 	default:
 		usage()
 		os.Exit(2)
@@ -47,6 +49,7 @@ func usage() {
 	fmt.Fprint(os.Stderr, `Usage:
   benchtool now
   benchtool analyze [flags]
+  benchtool weights --json FILE --out FILE
 When argv0 is git, logs the call and execs EG_GIT_REAL.
 `)
 }
@@ -992,6 +995,93 @@ func fmtTarget(v float64) string {
 		return strconv.FormatInt(int64(v), 10) + "s"
 	}
 	return fmtSec(v)
+}
+
+func cmdWeights(args []string) int {
+	fs := flag.NewFlagSet("weights", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	jsonPath := fs.String("json", "", "go test -json log")
+	outPath := fs.String("out", "", "weights.json path")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *jsonPath == "" || *outPath == "" || fs.NArg() != 0 {
+		usage()
+		return 2
+	}
+	fresh, err := weightsFromJSON(*jsonPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "bench: weights: %v\n", err)
+		return 1
+	}
+	merged := map[string]map[string]float64{}
+	if data, err := os.ReadFile(*outPath); err == nil {
+		data = bytes.TrimSpace(data)
+		if len(data) > 0 {
+			if err := json.Unmarshal(data, &merged); err != nil {
+				fmt.Fprintf(os.Stderr, "bench: weights: %s: %v\n", *outPath, err)
+				return 1
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		fmt.Fprintf(os.Stderr, "bench: weights: %v\n", err)
+		return 1
+	}
+	if merged == nil {
+		merged = map[string]map[string]float64{}
+	}
+	for pkg, tests := range fresh {
+		merged[pkg] = tests
+	}
+	encoded, err := json.MarshalIndent(merged, "", "  ")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "bench: weights: %v\n", err)
+		return 1
+	}
+	encoded = append(encoded, '\n')
+	if err := os.WriteFile(*outPath, encoded, 0o644); err != nil {
+		fmt.Fprintf(os.Stderr, "bench: weights: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(os.Stderr, "bench: wrote weights for %d packages to %s\n", len(fresh), *outPath)
+	return 0
+}
+
+func weightsFromJSON(path string) (map[string]map[string]float64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	out := map[string]map[string]float64{}
+	dec := json.NewDecoder(f)
+	for {
+		var ev testEvent
+		if err := dec.Decode(&ev); err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return nil, err
+		}
+		if ev.Package == "" || ev.Test == "" || strings.Contains(ev.Test, "/") {
+			continue
+		}
+		switch ev.Action {
+		case "pass", "fail", "skip":
+		default:
+			continue
+		}
+		tests := out[ev.Package]
+		if tests == nil {
+			tests = map[string]float64{}
+			out[ev.Package] = tests
+		}
+		elapsed := math.Round(ev.Elapsed*1e6) / 1e6
+		if prev, ok := tests[ev.Test]; !ok || elapsed > prev {
+			tests[ev.Test] = elapsed
+		}
+	}
+	return out, nil
 }
 
 func tailFile(path string, n int) string {

@@ -59,6 +59,67 @@ func TestMain(m *testing.M) {
 	}
 }
 
+func TestOnlySlowPackagesShard(t *testing.T) {
+	root, err := moduleRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{
+		"internal/cli/work/main_test.go": true,
+		"internal/cli/repo/main_test.go": true,
+		"internal/pipe/main_test.go":     true,
+	}
+	found := map[string]bool{}
+	err = filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			if info.Name() == ".git" || info.Name() == "dist" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if strings.HasPrefix(rel, "internal/testenv/") {
+			return nil
+		}
+		body, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if strings.Contains(string(body), "testenv.Shards(") {
+			found[rel] = true
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != len(want) {
+		t.Fatalf("sharded files %v, want %v", found, want)
+	}
+	for rel := range want {
+		if !found[rel] {
+			t.Errorf("%s does not enable sharding", rel)
+		}
+		body, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(body), "testenv.Shards(8)") {
+			t.Errorf("%s does not use 8 shards", rel)
+		}
+	}
+}
+
 func TestModuleRootRejectsTrimpath(t *testing.T) {
 	_, err := moduleRootFrom("scan_test.go")
 	if !errors.Is(err, errTrimpath) {

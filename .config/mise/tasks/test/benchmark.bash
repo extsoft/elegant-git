@@ -24,6 +24,11 @@
 # go test passes -buildvcs=false so the toolchain does not read the sandbox
 # while it links test binaries. New eg-gitconfig-*, eg-cli-test-*, and
 # eg-testenv-* directories in TMPDIR are removed.
+#
+# --update-weights writes per-test times to internal/testenv/weights.json in
+# the launch repository after the safety snapshots, so the write is not a
+# mutation of the measured tree. A partial --packages run updates only the
+# packages it measured.
 # TMPDIR itself is not redirected.
 #
 # Recorded 2026-12-08 on this machine, while the bench still copied
@@ -43,6 +48,7 @@ Options:
   --no-trace        Time the tests without the git tracer (leaks are not collected)
   --enforce         Fail when the median exceeds EG_TEST_TARGET_SECONDS
   --save FILE       Also write the report to FILE
+  --update-weights  Record per-test times in internal/testenv/weights.json
   -h, --help        Show this help
 EOF
 }
@@ -58,6 +64,7 @@ hook=0
 no_trace=0
 save=""
 packages=""
+update_weights=0
 
 while [[ $# -gt 0 ]]; do
   case $1 in
@@ -98,6 +105,10 @@ while [[ $# -gt 0 ]]; do
     ;;
   --save=*)
     save=${1#*=}
+    shift
+    ;;
+  --update-weights)
+    update_weights=1
     shift
     ;;
   -h | --help)
@@ -424,6 +435,37 @@ set +e
 analyze_rc=$?
 set -e
 cat "${report}"
+
+if [[ ${update_weights} -eq 1 ]]; then
+  weight_json=""
+  j=${runs}
+  while [[ ${j} -ge 1 ]]; do
+    meta=$(cat "${sandbox}/run-${j}.meta")
+    rc=${meta##*,}
+    if [[ ${rc} == 0 ]]; then
+      weight_json="${sandbox}/run-${j}.json"
+      break
+    fi
+    j=$((j - 1))
+  done
+  if [[ -z ${weight_json} ]]; then
+    echo "bench: --update-weights found no passing run" >&2
+    if [[ ${analyze_rc} -eq 0 ]]; then
+      analyze_rc=1
+    fi
+  else
+    set +e
+    "${sandbox}/bin/benchtool" weights --json "${weight_json}" --out "${root}/internal/testenv/weights.json"
+    wrc=$?
+    set -e
+    if [[ ${wrc} -ne 0 ]]; then
+      echo "bench: --update-weights failed" >&2
+      if [[ ${analyze_rc} -eq 0 ]]; then
+        analyze_rc=${wrc}
+      fi
+    fi
+  fi
+fi
 
 if [[ -n ${save} ]]; then
   if [[ ${save} != /* ]]; then
