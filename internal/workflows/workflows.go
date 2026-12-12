@@ -21,7 +21,8 @@ var Skip bool
 var repoRootFunc = defaultRepoRoot
 
 func defaultRepoRoot() string {
-	out := git.OutputOK("rev-parse", "--show-toplevel")
+	out, _ := git.ShowToplevel()
+	out = strings.TrimSpace(out)
 	if out == "" {
 		wd, err := os.Getwd()
 		if err != nil {

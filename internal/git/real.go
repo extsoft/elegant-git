@@ -98,6 +98,17 @@ func outputWithEnv(extra []string, args ...string) (string, error) {
 	return strings.TrimRight(buf.String(), " \t\r\n"), nil
 }
 
+// outputSplit keeps stdout and stderr apart so a later query can still be
+// read when an earlier rev-parse query exits.
+func outputSplit(args ...string) (stdout, stderr string, err error) {
+	cmd := exec.Command(Executable(), args...)
+	var outBuf, errBuf bytes.Buffer
+	cmd.Stdout = &outBuf
+	cmd.Stderr = &errBuf
+	err = cmd.Run()
+	return outBuf.String(), errBuf.String(), err
+}
+
 func (RealRunner) OutputOK(args ...string) string {
 	out, _ := RealRunner{}.Output(args...)
 	return strings.TrimSpace(out)

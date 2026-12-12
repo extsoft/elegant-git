@@ -156,7 +156,7 @@ func backupStateFile(path string) (string, error) {
 
 // GitDir returns the absolute .git directory for the current repository.
 func GitDir() (string, error) {
-	out, err := git.Output("rev-parse", "--git-dir")
+	out, err := git.GitDir()
 	if err != nil {
 		return "", fmt.Errorf("not a git repository")
 	}
@@ -166,7 +166,7 @@ func GitDir() (string, error) {
 // GitCommonDir returns the absolute common git directory for the current repository.
 // Linked worktrees share this directory, including stash refs.
 func GitCommonDir() (string, error) {
-	out, err := git.Output("rev-parse", "--git-common-dir")
+	out, err := git.GitCommonDir()
 	if err != nil {
 		return "", fmt.Errorf("not a git repository")
 	}

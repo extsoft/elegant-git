@@ -797,7 +797,7 @@ func captureSource() (string, bool, error) {
 }
 
 func repoRoot() (string, error) {
-	out, err := git.Output("rev-parse", "--show-toplevel")
+	out, err := git.ShowToplevel()
 	root := strings.TrimSpace(out)
 	if err != nil || root == "" {
 		msg := root

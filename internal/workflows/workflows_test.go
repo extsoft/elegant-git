@@ -2,11 +2,47 @@ package workflows
 
 import (
 	"context"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
 	"github.com/extsoft/elegant-git/internal/cmdid"
+	"github.com/extsoft/elegant-git/internal/git"
 )
+
+func TestDefaultRepoRootMatchesOutputOK(t *testing.T) {
+	git.Use(git.RealRunner{})
+	t.Cleanup(func() { git.Use(git.RealRunner{}) })
+
+	t.Run("outside a repository", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("GIT_CEILING_DIRECTORIES", dir)
+		t.Chdir(dir)
+		git.Use(git.RealRunner{})
+		assertRepoRootMatchesOutputOK(t)
+	})
+
+	t.Run("bare repository", func(t *testing.T) {
+		dir := t.TempDir()
+		cmd := exec.Command(git.Executable(), "init", "--bare", "-q", dir)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("init: %v\n%s", err, out)
+		}
+		t.Setenv("GIT_CEILING_DIRECTORIES", dir)
+		t.Chdir(dir)
+		git.Use(git.RealRunner{})
+		assertRepoRootMatchesOutputOK(t)
+	})
+}
+
+func assertRepoRootMatchesOutputOK(t *testing.T) {
+	t.Helper()
+	want := git.OutputOK("rev-parse", "--show-toplevel")
+	got := defaultRepoRoot()
+	if got != want {
+		t.Fatalf("defaultRepoRoot=%q OutputOK=%q", got, want)
+	}
+}
 
 func TestWorkflowsDirectoryInitRepository(t *testing.T) {
 	old := repoRootFunc

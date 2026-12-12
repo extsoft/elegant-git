@@ -2,6 +2,7 @@ package git
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -148,6 +149,9 @@ func (m *MemoryRunner) simulate(args []string) (string, error) {
 	if out, ok := m.canned(args); ok {
 		return out, nil
 	}
+	if slices.Equal(args, repoFactArgs) {
+		return m.composeRepoFacts()
+	}
 	if len(args) > 0 && args[0] == "config" {
 		return m.handleConfig(args)
 	}
@@ -179,6 +183,24 @@ func (m *MemoryRunner) simulate(args []string) (string, error) {
 		return "", fmt.Errorf("not found")
 	}
 	return "", nil
+}
+
+// composeRepoFacts answers the batched rev-parse from the individual keys.
+// A failing --show-toplevel leaves the earlier lines in place, matching a bare repository.
+func (m *MemoryRunner) composeRepoFacts() (string, error) {
+	lines := make([]string, 0, len(repoFactComponents))
+	for i, component := range repoFactComponents {
+		out, err := m.simulate(component)
+		if err != nil {
+			if i == len(repoFactComponents)-1 {
+				return strings.Join(lines, "\n"), err
+			}
+			lines = append(lines, "")
+			continue
+		}
+		lines = append(lines, strings.TrimRight(out, "\r\n"))
+	}
+	return strings.Join(lines, "\n"), nil
 }
 
 func (m *MemoryRunner) Verbose(args ...string) error {

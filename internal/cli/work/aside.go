@@ -438,7 +438,7 @@ func trackedPaths() (map[string]bool, error) {
 }
 
 func workRoot() (string, error) {
-	out, err := git.Output("rev-parse", "--show-toplevel")
+	out, err := git.ShowToplevel()
 	out = strings.TrimSpace(out)
 	if err != nil || out == "" {
 		return "", fmt.Errorf("not a git repository")

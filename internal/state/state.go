@@ -35,7 +35,8 @@ func InProgressOperation() string {
 
 // IsBareRepository reports whether the current repository has no working tree.
 func IsBareRepository() bool {
-	return strings.TrimSpace(git.OutputOK("rev-parse", "--is-bare-repository")) == "true"
+	out, _ := git.BareRepository()
+	return strings.TrimSpace(out) == "true"
 }
 
 // HeadUnborn reports whether HEAD does not yet point at a commit.
@@ -157,6 +158,9 @@ func LocalBranchExists(name string) bool {
 }
 
 func gitPath(name string) (string, error) {
+	if path, err, ok := git.CachedGitPath(name); ok {
+		return path, err
+	}
 	out, err := git.Output("rev-parse", "--git-path", name)
 	if err != nil {
 		return "", err

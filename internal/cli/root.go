@@ -139,7 +139,7 @@ func runDetectedWork(cmd *cobra.Command) (workcmd.Detected, error) {
 }
 
 func repoPickerLabel() string {
-	out, err := git.Output("rev-parse", "--show-toplevel")
+	out, err := git.ShowToplevel()
 	if err != nil {
 		return "eg"
 	}

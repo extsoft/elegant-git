@@ -699,7 +699,7 @@ func pathsCollide(write, occupant string, fold bool) bool {
 }
 
 func nestedRepo(paths []string) (string, bool) {
-	rootOut, err := git.Output("rev-parse", "--show-toplevel")
+	rootOut, err := git.ShowToplevel()
 	root := strings.TrimSpace(rootOut)
 	if err != nil || root == "" {
 		return "", false
