@@ -178,51 +178,52 @@ func TestSwitchM7Diverged(t *testing.T) {
 	}
 }
 
-func TestSwitchM8Dirty(t *testing.T) {
-	t.Run("add", func(t *testing.T) {
-		r := dirtyPair(t)
-		r.enter()
-		if err := runSwitch(&swPrompter{picks: []string{"carry"}}, "feat"); err != nil {
-			t.Fatal(err)
-		}
-		if r.headRef() != "refs/heads/feat" || r.read("f") != "dirty\n" {
-			t.Fatalf("head %s file %q", r.headRef(), r.read("f"))
-		}
-	})
-	t.Run("reset", func(t *testing.T) {
-		r := dirtyPair(t)
-		r.enter()
-		if err := runSwitch(&swPrompter{picks: []string{"discard"}}, "feat"); err != nil {
-			t.Fatal(err)
-		}
-		if r.headRef() != "refs/heads/feat" || r.read("f") != "base\n" {
-			t.Fatalf("head %s file %q", r.headRef(), r.read("f"))
-		}
-	})
-	t.Run("cancel", func(t *testing.T) {
-		r := dirtyPair(t)
-		r.enter()
-		err := runSwitch(&swPrompter{picks: []string{"cancel"}}, "feat")
-		if err == nil || !strings.Contains(err.Error(), "cancelled") {
-			t.Fatalf("err=%v", err)
-		}
-		if r.headRef() != "refs/heads/main" || r.read("f") != "dirty\n" || r.stashList() != "" {
-			t.Fatalf("head %s file %q stash %q", r.headRef(), r.read("f"), r.stashList())
-		}
-	})
-	t.Run("non-interactive", func(t *testing.T) {
-		r := dirtyPair(t)
-		r.enter()
-		buf := captureText(t)
-		err := runSwitch(prompt.NewNonInteractive(), "feat")
-		assertWorkflow(t, err)
-		if !strings.Contains(buf.String(), "--dirty") {
-			t.Fatalf("out=%q", buf.String())
-		}
-		if r.headRef() != "refs/heads/main" || r.read("f") != "dirty\n" || r.stashList() != "" {
-			t.Fatalf("head %s file %q stash %q", r.headRef(), r.read("f"), r.stashList())
-		}
-	})
+func TestSwitchM8Dirty_Add(t *testing.T) {
+	r := dirtyPair(t)
+	r.enter()
+	if err := runSwitch(&swPrompter{picks: []string{"carry"}}, "feat"); err != nil {
+		t.Fatal(err)
+	}
+	if r.headRef() != "refs/heads/feat" || r.read("f") != "dirty\n" {
+		t.Fatalf("head %s file %q", r.headRef(), r.read("f"))
+	}
+}
+
+func TestSwitchM8Dirty_Reset(t *testing.T) {
+	r := dirtyPair(t)
+	r.enter()
+	if err := runSwitch(&swPrompter{picks: []string{"discard"}}, "feat"); err != nil {
+		t.Fatal(err)
+	}
+	if r.headRef() != "refs/heads/feat" || r.read("f") != "base\n" {
+		t.Fatalf("head %s file %q", r.headRef(), r.read("f"))
+	}
+}
+
+func TestSwitchM8Dirty_Cancel(t *testing.T) {
+	r := dirtyPair(t)
+	r.enter()
+	err := runSwitch(&swPrompter{picks: []string{"cancel"}}, "feat")
+	if err == nil || !strings.Contains(err.Error(), "cancelled") {
+		t.Fatalf("err=%v", err)
+	}
+	if r.headRef() != "refs/heads/main" || r.read("f") != "dirty\n" || r.stashList() != "" {
+		t.Fatalf("head %s file %q stash %q", r.headRef(), r.read("f"), r.stashList())
+	}
+}
+
+func TestSwitchM8Dirty_NonInteractive(t *testing.T) {
+	r := dirtyPair(t)
+	r.enter()
+	buf := captureText(t)
+	err := runSwitch(prompt.NewNonInteractive(), "feat")
+	assertWorkflow(t, err)
+	if !strings.Contains(buf.String(), "--dirty") {
+		t.Fatalf("out=%q", buf.String())
+	}
+	if r.headRef() != "refs/heads/main" || r.read("f") != "dirty\n" || r.stashList() != "" {
+		t.Fatalf("head %s file %q stash %q", r.headRef(), r.read("f"), r.stashList())
+	}
 }
 
 func TestSwitchRemoteNewNameRestoresDirty(t *testing.T) {
@@ -822,11 +823,9 @@ func behindFeat(t *testing.T) *swRepo {
 
 func dirtyPair(t *testing.T) *swRepo {
 	t.Helper()
-	r := newSwRepo(t)
-	r.git("checkout", "-q", "-b", "feat")
-	r.git("checkout", "-q", "main")
-	r.write("f", "dirty\n")
-	return r
+	t.Setenv("GIT_TERMINAL_PROMPT", "0")
+	dir := testenv.Template(t, "work-sw-dirty", buildSwDirty)
+	return &swRepo{t: t, dir: dir}
 }
 
 func setupConflictMerge(r *swRepo) {
@@ -882,20 +881,39 @@ type swRepo struct {
 func newSwRepo(t *testing.T) *swRepo {
 	t.Helper()
 	t.Setenv("GIT_TERMINAL_PROMPT", "0")
-	dir := t.TempDir()
-	r := &swRepo{t: t, dir: dir}
-	r.git("init", "-q", "-b", "main")
-	r.commit("base", "f", "base\n")
-	return r
+	dir := testenv.Template(t, "work-sw-base", buildSwBase)
+	return &swRepo{t: t, dir: dir}
 }
 
 func newUnborn(t *testing.T) *swRepo {
 	t.Helper()
 	t.Setenv("GIT_TERMINAL_PROMPT", "0")
-	dir := t.TempDir()
-	r := &swRepo{t: t, dir: dir}
-	r.git("init", "-q", "-b", "main")
-	return r
+	dir := testenv.Template(t, "work-sw-unborn", buildSwUnborn)
+	return &swRepo{t: t, dir: dir}
+}
+
+func buildSwUnborn(dir string) error {
+	return gitBuild(dir, "init", "-q", "-b", "main")
+}
+
+func buildSwBase(dir string) error {
+	if err := buildSwUnborn(dir); err != nil {
+		return err
+	}
+	return commitBuild(dir, "base", "f", "base\n")
+}
+
+func buildSwDirty(dir string) error {
+	if err := buildSwBase(dir); err != nil {
+		return err
+	}
+	if err := gitBuild(dir, "checkout", "-q", "-b", "feat"); err != nil {
+		return err
+	}
+	if err := gitBuild(dir, "checkout", "-q", "main"); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "f"), []byte("dirty\n"), 0o644)
 }
 
 func (r *swRepo) enter() {

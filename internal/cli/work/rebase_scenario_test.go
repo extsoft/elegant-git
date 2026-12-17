@@ -22,10 +22,7 @@ func mergeTreeHelpOK(help string) bool {
 
 func requireMergeTree(t *testing.T) {
 	t.Helper()
-	out, _ := exec.Command(git.Executable(), "merge-tree", "-h").CombinedOutput()
-	if !mergeTreeHelpOK(string(out)) {
-		t.Fatalf("required Git 2.40 interface merge-tree --write-tree --merge-base is missing from %s", git.Executable())
-	}
+	testenv.RequireMergeTree(t)
 }
 
 func TestMergeTreeHelpRejectsWriteTreeAlone(t *testing.T) {
@@ -66,19 +63,74 @@ func TestMergeTreeExplicitBase(t *testing.T) {
 }
 
 type gitRepo struct {
-	t   *testing.T
-	dir string
+	t        *testing.T
+	dir      string
+	pristine bool
 }
 
 func newGitRepo(t *testing.T) *gitRepo {
 	t.Helper()
 	requireMergeTree(t)
-	dir := t.TempDir()
-	r := &gitRepo{t: t, dir: dir}
-	r.git("init", "-b", "main")
-	r.git("config", "cherry-pick.ff", "false")
-	r.commit("o", "f", "o\n")
-	return r
+	dir := testenv.Template(t, "work-git-base", buildWorkGitBase)
+	return &gitRepo{t: t, dir: dir, pristine: true}
+}
+
+func buildWorkGitBase(dir string) error {
+	if err := gitBuild(dir, "init", "-b", "main"); err != nil {
+		return err
+	}
+	if err := gitBuild(dir, "config", "cherry-pick.ff", "false"); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "f"), []byte("o\n"), 0o644); err != nil {
+		return err
+	}
+	if err := gitBuild(dir, "add", "f"); err != nil {
+		return err
+	}
+	return gitBuild(dir, "commit", "-q", "-m", "o")
+}
+
+func buildWorkGitAB(dir string) error {
+	if err := buildWorkGitBase(dir); err != nil {
+		return err
+	}
+	if err := gitBuild(dir, "checkout", "-q", "-b", "A", "main"); err != nil {
+		return err
+	}
+	if err := commitBuild(dir, "a1", "a", "a1\n"); err != nil {
+		return err
+	}
+	if err := commitBuild(dir, "a2", "b", "a2\n"); err != nil {
+		return err
+	}
+	if err := gitBuild(dir, "checkout", "-q", "-b", "B", "A"); err != nil {
+		return err
+	}
+	if err := commitBuild(dir, "b1", "c", "b1\n"); err != nil {
+		return err
+	}
+	return commitBuild(dir, "b2", "d", "b2\n")
+}
+
+func commitBuild(dir, msg, name, body string) error {
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+		return err
+	}
+	if err := gitBuild(dir, "add", name); err != nil {
+		return err
+	}
+	return gitBuild(dir, "commit", "-q", "-m", msg)
+}
+
+func gitBuild(dir string, args ...string) error {
+	cmd := testenv.Command(dir, args...)
+	cmd.Env = append(cmd.Env, "GIT_EDITOR=true", "GIT_SEQUENCE_EDITOR=true")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("git %s: %w\n%s", strings.Join(args, " "), err, out)
+	}
+	return nil
 }
 
 func (r *gitRepo) git(args ...string) string {
@@ -100,6 +152,7 @@ func (r *gitRepo) gitErr(args ...string) error {
 }
 
 func (r *gitRepo) gitRaw(args ...string) (string, error) {
+	r.pristine = false
 	cmd := exec.Command(git.Executable(), args...)
 	cmd.Dir = r.dir
 	testenv.Isolate(cmd)
@@ -110,6 +163,7 @@ func (r *gitRepo) gitRaw(args ...string) (string, error) {
 
 func (r *gitRepo) write(name, body string) {
 	r.t.Helper()
+	r.pristine = false
 	if err := os.WriteFile(filepath.Join(r.dir, name), []byte(body), 0o644); err != nil {
 		r.t.Fatal(err)
 	}
@@ -141,6 +195,15 @@ func (r *gitRepo) squash(branch string) {
 
 func (r *gitRepo) commitsAB() (a1, a2, b1, b2 string) {
 	r.t.Helper()
+	if r.pristine {
+		r.dir = testenv.Template(r.t, "work-git-ab", buildWorkGitAB)
+		r.pristine = false
+		lines := strings.Split(r.git("rev-parse", "A~1", "A", "B~1", "B"), "\n")
+		if len(lines) != 4 {
+			r.t.Fatalf("commits %q", lines)
+		}
+		return lines[0], lines[1], lines[2], lines[3]
+	}
 	r.branch("A", "main")
 	a1 = r.commit("a1", "a", "a1\n")
 	a2 = r.commit("a2", "b", "a2\n")
@@ -172,6 +235,7 @@ func (r *gitRepo) deleteRemoteHead(branch string) {
 
 func (r *gitRepo) enter() {
 	r.t.Helper()
+	r.pristine = false
 	wd, err := os.Getwd()
 	if err != nil {
 		r.t.Fatal(err)
@@ -1410,67 +1474,68 @@ func TestPushKeepsRebaseDidNotFinishWhenIgnoredBlocks(t *testing.T) {
 	}
 }
 
-func TestPostRebaseRestoreFailureOmitsRebaseDidNotFinish(t *testing.T) {
-	setup := func(t *testing.T) *gitRepo {
-		t.Helper()
-		r := newGitRepo(t)
-		r.commit("kept", "kept", "from-main\n")
-		r.branch("feature", "main")
-		r.commit("feat", "c", "c\n")
-		r.checkout("main")
-		r.commit("upstream", "README", "upstream\n")
-		r.checkout("feature")
-		seedStuckAsideCopies(r, map[string]string{"kept": "local\n"})
-		r.enter()
-		r.setSource("feature", "main")
-		r.checkout("feature")
-		return r
-	}
+func postRebaseRestoreFailureRepo(t *testing.T) *gitRepo {
+	t.Helper()
+	r := newGitRepo(t)
+	r.commit("kept", "kept", "from-main\n")
+	r.branch("feature", "main")
+	r.commit("feat", "c", "c\n")
+	r.checkout("main")
+	r.commit("upstream", "README", "upstream\n")
+	r.checkout("feature")
+	seedStuckAsideCopies(r, map[string]string{"kept": "local\n"})
+	r.enter()
+	r.setSource("feature", "main")
+	r.checkout("feature")
+	return r
+}
 
-	t.Run("push", func(t *testing.T) {
-		_ = setup(t)
-		err := pushLogic("feature", "")
-		if err == nil || !strings.Contains(err.Error(), "already exists") {
-			t.Fatalf("err=%v", err)
-		}
-		if strings.Contains(err.Error(), "rebase did not finish") {
-			t.Fatalf("err=%v", err)
-		}
-	})
-	t.Run("sync", func(t *testing.T) {
-		_ = setup(t)
-		err := syncLogic("", false)
-		if err == nil || !strings.Contains(err.Error(), "already exists") {
-			t.Fatalf("err=%v", err)
-		}
-		if strings.Contains(err.Error(), "rebase did not finish") {
-			t.Fatalf("err=%v", err)
-		}
-	})
-	t.Run("polish", func(t *testing.T) {
-		_ = setup(t)
-		t.Setenv("GIT_EDITOR", "true")
-		t.Setenv("GIT_SEQUENCE_EDITOR", "true")
-		err := polishBody()
-		if err == nil || !strings.Contains(err.Error(), "already exists") {
-			t.Fatalf("err=%v", err)
-		}
-		if strings.Contains(err.Error(), "rebase did not finish") {
-			t.Fatalf("err=%v", err)
-		}
-	})
-	t.Run("accept", func(t *testing.T) {
-		_ = setup(t)
-		var branch string
-		spec := acceptSpec(&branch)
-		cmd := newAcceptCommand()
-		cmd.SetContext(prompt.WithPrompter(context.Background(), prompt.NewNonInteractive()))
-		err := acceptRun(cmd, []string{"feature"}, spec)
-		if err == nil || !strings.Contains(err.Error(), "already exists") {
-			t.Fatalf("err=%v", err)
-		}
-		if strings.Contains(err.Error(), "rebase did not finish") {
-			t.Fatalf("err=%v", err)
-		}
-	})
+func TestPostRebaseRestoreFailureOmitsRebaseDidNotFinish_Push(t *testing.T) {
+	_ = postRebaseRestoreFailureRepo(t)
+	err := pushLogic("feature", "")
+	if err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("err=%v", err)
+	}
+	if strings.Contains(err.Error(), "rebase did not finish") {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestPostRebaseRestoreFailureOmitsRebaseDidNotFinish_Sync(t *testing.T) {
+	_ = postRebaseRestoreFailureRepo(t)
+	err := syncLogic("", false)
+	if err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("err=%v", err)
+	}
+	if strings.Contains(err.Error(), "rebase did not finish") {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestPostRebaseRestoreFailureOmitsRebaseDidNotFinish_Polish(t *testing.T) {
+	_ = postRebaseRestoreFailureRepo(t)
+	t.Setenv("GIT_EDITOR", "true")
+	t.Setenv("GIT_SEQUENCE_EDITOR", "true")
+	err := polishBody()
+	if err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("err=%v", err)
+	}
+	if strings.Contains(err.Error(), "rebase did not finish") {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestPostRebaseRestoreFailureOmitsRebaseDidNotFinish_Accept(t *testing.T) {
+	_ = postRebaseRestoreFailureRepo(t)
+	var branch string
+	spec := acceptSpec(&branch)
+	cmd := newAcceptCommand()
+	cmd.SetContext(prompt.WithPrompter(context.Background(), prompt.NewNonInteractive()))
+	err := acceptRun(cmd, []string{"feature"}, spec)
+	if err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("err=%v", err)
+	}
+	if strings.Contains(err.Error(), "rebase did not finish") {
+		t.Fatalf("err=%v", err)
+	}
 }

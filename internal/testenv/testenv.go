@@ -139,7 +139,11 @@ func configure(root string) error {
 	if err := os.Chdir(work); err != nil {
 		return err
 	}
-	return checkOutsideRepo()
+	if err := checkOutsideRepo(); err != nil {
+		return err
+	}
+	preparedRoot = root
+	return nil
 }
 
 func checkOutsideRepo() error {

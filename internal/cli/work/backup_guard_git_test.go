@@ -9,27 +9,26 @@ import (
 	"github.com/extsoft/elegant-git/internal/prompt"
 )
 
-func TestDirtyChoiceRefusesUnsupportedOutsideCwd(t *testing.T) {
-	t.Run("skip-worktree", func(t *testing.T) {
-		root := refuseSkipWorktree(t, false)
-		sub := refuseSkipWorktree(t, true)
-		if root != sub {
-			t.Fatalf("root refusal:\n%s\nsubdirectory refusal:\n%s", root, sub)
-		}
-		if !strings.Contains(root, "backup preparation does not support skip-worktree path other/skip.txt") {
-			t.Fatalf("out=%q", root)
-		}
-	})
-	t.Run("dirty submodule", func(t *testing.T) {
-		root := refuseDirtySubmodule(t, false)
-		sub := refuseDirtySubmodule(t, true)
-		if root != sub {
-			t.Fatalf("root refusal:\n%s\nsubdirectory refusal:\n%s", root, sub)
-		}
-		if !strings.Contains(root, "backup preparation does not support a dirty submodule") {
-			t.Fatalf("out=%q", root)
-		}
-	})
+func TestDirtyChoiceRefusesUnsupportedOutsideCwd_SkipWorktree(t *testing.T) {
+	root := refuseSkipWorktree(t, false)
+	sub := refuseSkipWorktree(t, true)
+	if root != sub {
+		t.Fatalf("root refusal:\n%s\nsubdirectory refusal:\n%s", root, sub)
+	}
+	if !strings.Contains(root, "backup preparation does not support skip-worktree path other/skip.txt") {
+		t.Fatalf("out=%q", root)
+	}
+}
+
+func TestDirtyChoiceRefusesUnsupportedOutsideCwd_DirtySubmodule(t *testing.T) {
+	root := refuseDirtySubmodule(t, false)
+	sub := refuseDirtySubmodule(t, true)
+	if root != sub {
+		t.Fatalf("root refusal:\n%s\nsubdirectory refusal:\n%s", root, sub)
+	}
+	if !strings.Contains(root, "backup preparation does not support a dirty submodule") {
+		t.Fatalf("out=%q", root)
+	}
 }
 
 func refuseSkipWorktree(t *testing.T, fromSubdir bool) string {

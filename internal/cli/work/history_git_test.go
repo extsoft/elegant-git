@@ -515,76 +515,78 @@ func TestSaveDiscardOnProtectedDoesNotReset(t *testing.T) {
 	}
 }
 
-func TestHistoryRefusesIgnoredCollisionBeforePrep(t *testing.T) {
-	t.Run("sync carry", func(t *testing.T) {
-		r, head := ignoredUpstreamRepo(t)
-		r.enter()
-		r.setSource("feature", "main")
-		refuseIgnored(t, r, head, "b.txt", func() error {
-			cmd := dirtyCmd(t, newSyncCommand(), "carry")
-			return syncRun(cmd, nil)
-		})
+func TestHistoryRefusesIgnoredCollisionBeforePrep_SyncCarry(t *testing.T) {
+	r, head := ignoredUpstreamRepo(t)
+	r.enter()
+	r.setSource("feature", "main")
+	refuseIgnored(t, r, head, "b.txt", func() error {
+		cmd := dirtyCmd(t, newSyncCommand(), "carry")
+		return syncRun(cmd, nil)
 	})
-	t.Run("sync discard from subdirectory", func(t *testing.T) {
-		r, head := ignoredUpstreamRepo(t)
-		r.enter()
-		r.setSource("feature", "main")
-		sub := filepath.Join(r.dir, "sub")
-		if err := os.MkdirAll(sub, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chdir(sub); err != nil {
-			t.Fatal(err)
-		}
-		refuseIgnored(t, r, head, "b.txt", func() error {
-			cmd := dirtyCmd(t, newSyncCommand(), "discard")
-			return syncRun(cmd, nil)
-		})
+}
+
+func TestHistoryRefusesIgnoredCollisionBeforePrep_SyncDiscardFromSubdirectory(t *testing.T) {
+	r, head := ignoredUpstreamRepo(t)
+	r.enter()
+	r.setSource("feature", "main")
+	sub := filepath.Join(r.dir, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(sub); err != nil {
+		t.Fatal(err)
+	}
+	refuseIgnored(t, r, head, "b.txt", func() error {
+		cmd := dirtyCmd(t, newSyncCommand(), "discard")
+		return syncRun(cmd, nil)
 	})
-	t.Run("push", func(t *testing.T) {
-		r, head := ignoredUpstreamRepo(t)
-		r.enter()
-		r.setSource("feature", "main")
-		refuseIgnored(t, r, head, "b.txt", func() error {
-			cmd := dirtyCmd(t, newPushCommand(), "carry")
-			return pushRun(cmd, nil)
-		})
+}
+
+func TestHistoryRefusesIgnoredCollisionBeforePrep_Push(t *testing.T) {
+	r, head := ignoredUpstreamRepo(t)
+	r.enter()
+	r.setSource("feature", "main")
+	refuseIgnored(t, r, head, "b.txt", func() error {
+		cmd := dirtyCmd(t, newPushCommand(), "carry")
+		return pushRun(cmd, nil)
 	})
-	t.Run("polish", func(t *testing.T) {
-		r := newGitRepo(t)
-		r.branch("feature", "main")
-		r.commit("g", "g.txt", "g\n")
-		if err := os.MkdirAll(filepath.Join(r.dir, "vendor"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		r.write("vendor/lib.txt", "v\n")
-		r.git("add", "-f", "vendor/lib.txt")
-		r.git("commit", "-q", "-m", "track vendor")
-		r.commit("h", "h.txt", "h\n")
-		r.git("rm", "--cached", "-q", "vendor/lib.txt")
-		r.git("commit", "-q", "-m", "untrack")
-		r.write(".gitignore", "vendor/\n")
-		r.git("add", ".gitignore")
-		r.git("commit", "-q", "-m", "ignore")
-		r.write("vendor/lib.txt", "mine ignored\n")
-		r.write("f", "my tracked edit\n")
-		head := r.git("rev-parse", "HEAD")
-		r.enter()
-		r.setSource("feature", "main")
-		refuseIgnored(t, r, head, "f", func() error {
-			cmd := dirtyCmd(t, newPolishCommand(), "carry")
-			return polishRun(cmd)
-		})
+}
+
+func TestHistoryRefusesIgnoredCollisionBeforePrep_Polish(t *testing.T) {
+	r := newGitRepo(t)
+	r.branch("feature", "main")
+	r.commit("g", "g.txt", "g\n")
+	if err := os.MkdirAll(filepath.Join(r.dir, "vendor"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.write("vendor/lib.txt", "v\n")
+	r.git("add", "-f", "vendor/lib.txt")
+	r.git("commit", "-q", "-m", "track vendor")
+	r.commit("h", "h.txt", "h\n")
+	r.git("rm", "--cached", "-q", "vendor/lib.txt")
+	r.git("commit", "-q", "-m", "untrack")
+	r.write(".gitignore", "vendor/\n")
+	r.git("add", ".gitignore")
+	r.git("commit", "-q", "-m", "ignore")
+	r.write("vendor/lib.txt", "mine ignored\n")
+	r.write("f", "my tracked edit\n")
+	head := r.git("rev-parse", "HEAD")
+	r.enter()
+	r.setSource("feature", "main")
+	refuseIgnored(t, r, head, "f", func() error {
+		cmd := dirtyCmd(t, newPolishCommand(), "carry")
+		return polishRun(cmd)
 	})
-	t.Run("accept", func(t *testing.T) {
-		r, head := ignoredUpstreamRepo(t)
-		r.enter()
-		r.setSource("feature", "main")
-		refuseIgnored(t, r, head, "b.txt", func() error {
-			cmd := dirtyCmd(t, newAcceptCommand(), "carry")
-			var branch string
-			return acceptRun(cmd, []string{"feature"}, acceptSpec(&branch))
-		})
+}
+
+func TestHistoryRefusesIgnoredCollisionBeforePrep_Accept(t *testing.T) {
+	r, head := ignoredUpstreamRepo(t)
+	r.enter()
+	r.setSource("feature", "main")
+	refuseIgnored(t, r, head, "b.txt", func() error {
+		cmd := dirtyCmd(t, newAcceptCommand(), "carry")
+		var branch string
+		return acceptRun(cmd, []string{"feature"}, acceptSpec(&branch))
 	})
 }
 

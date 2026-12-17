@@ -3,10 +3,12 @@ package pipe
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/extsoft/elegant-git/internal/cmdid"
@@ -17,16 +19,26 @@ import (
 	"github.com/extsoft/elegant-git/internal/text"
 )
 
+var (
+	hostGitOnce sync.Once
+	hostGitOut  string
+	hostGitErr  error
+)
+
 func TestHostGitMeetsRecoveryFloor(t *testing.T) {
 	git.Use(git.RealRunner{})
-	out, err := exec.Command(git.Executable(), "version").CombinedOutput()
-	if err != nil {
-		t.Fatal(err)
+	hostGitOnce.Do(func() {
+		out, err := exec.Command(git.Executable(), "version").CombinedOutput()
+		hostGitOut = strings.TrimSpace(string(out))
+		hostGitErr = err
+	})
+	if hostGitErr != nil {
+		t.Fatal(hostGitErr)
 	}
 	if err := recovery.CheckFloor(); err != nil {
-		t.Fatalf("host %s does not meet recovery floor %s: %v", strings.TrimSpace(string(out)), recovery.MinGitVersion, err)
+		t.Fatalf("host %s does not meet recovery floor %s: %v", hostGitOut, recovery.MinGitVersion, err)
 	}
-	t.Logf("recovery floor %s; host %s; os supported", recovery.MinGitVersion, strings.TrimSpace(string(out)))
+	t.Logf("recovery floor %s; host %s; os supported", recovery.MinGitVersion, hostGitOut)
 }
 
 func TestRealGitRestoresTrackedIndexSplit(t *testing.T) {
@@ -1488,20 +1500,53 @@ type pipeRepo struct {
 func newPipeRepo(t *testing.T) *pipeRepo {
 	t.Helper()
 	testenv.UnsetRepoEnv(t)
-	dir := t.TempDir()
+	dir := testenv.Template(t, "pipe-base", buildPipeBase)
 	r := &pipeRepo{t: t, dir: dir}
-	r.git("init", "-q", "-b", "main")
-	r.git("config", "user.email", "t@example.com")
-	r.git("config", "user.name", "Test")
-	r.commit("base", "f", "base\n")
-	r.write(".gitignore", "ignored\n")
-	r.git("add", ".gitignore")
-	r.git("commit", "-q", "-m", "ignore")
-	r.write("ignored", "keep\n")
 	t.Chdir(dir)
 	git.Use(git.RealRunner{})
 	t.Cleanup(func() { git.Use(git.RealRunner{}) })
 	return r
+}
+
+func buildPipeBase(dir string) error {
+	if err := pipeGit(dir, "init", "-q", "-b", "main"); err != nil {
+		return err
+	}
+	if err := pipeGit(dir, "config", "user.email", "t@example.com"); err != nil {
+		return err
+	}
+	if err := pipeGit(dir, "config", "user.name", "Test"); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "f"), []byte("base\n"), 0o644); err != nil {
+		return err
+	}
+	if err := pipeGit(dir, "add", "f"); err != nil {
+		return err
+	}
+	if err := pipeGit(dir, "commit", "-q", "-m", "base"); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("ignored\n"), 0o644); err != nil {
+		return err
+	}
+	if err := pipeGit(dir, "add", ".gitignore"); err != nil {
+		return err
+	}
+	if err := pipeGit(dir, "commit", "-q", "-m", "ignore"); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "ignored"), []byte("keep\n"), 0o644)
+}
+
+func pipeGit(dir string, args ...string) error {
+	cmd := testenv.Command(dir, args...)
+	cmd.Env = append(cmd.Env, "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=t@example.com")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("git %s: %w\n%s", strings.Join(args, " "), err, out)
+	}
+	return nil
 }
 
 func (r *pipeRepo) git(args ...string) string {

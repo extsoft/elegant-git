@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -71,37 +72,37 @@ func TestRealGitPruneDropsEveryEligibleStash(t *testing.T) {
 	}
 }
 
-func TestRealGitPruneCancelAndDeclineDropNothing(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		p    *prunePrompter
-	}{
-		{name: "cancel", p: newPrunePrompter(prunePickResult{err: prompt.ErrUserCancelled})},
-		{name: "empty", p: newPrunePrompter(prunePickResult{})},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := newPruneRepo(t)
-			oid := r.stash("keep", "keep-body\n")
-			if err := runPrune(tc.p, "stashes"); err != nil {
-				t.Fatal(err)
-			}
-			if !r.hasStash(oid) || !strings.Contains(r.patch(oid), "keep-body") {
-				t.Fatalf("stashes\n%s", r.stashList())
-			}
-		})
+func TestRealGitPruneCancelAndDeclineDropNothing_Cancel(t *testing.T) {
+	pruneCancelOrEmptyKeepsStash(t, newPrunePrompter(prunePickResult{err: prompt.ErrUserCancelled}))
+}
+
+func TestRealGitPruneCancelAndDeclineDropNothing_Empty(t *testing.T) {
+	pruneCancelOrEmptyKeepsStash(t, newPrunePrompter(prunePickResult{}))
+}
+
+func pruneCancelOrEmptyKeepsStash(t *testing.T, p *prunePrompter) {
+	t.Helper()
+	r := newPruneRepo(t)
+	oid := r.stash("keep", "keep-body\n")
+	if err := runPrune(p, "stashes"); err != nil {
+		t.Fatal(err)
 	}
-	t.Run("decline", func(t *testing.T) {
-		r := newPruneRepo(t)
-		oid := r.stash("keep", "keep-body\n")
-		p := newPrunePrompter(prunePickResult{values: []string{"stash@{0}"}})
-		p.decline = true
-		if err := runPrune(p, "stashes"); err != nil {
-			t.Fatal(err)
-		}
-		if !r.hasStash(oid) {
-			t.Fatal(r.stashList())
-		}
-	})
+	if !r.hasStash(oid) || !strings.Contains(r.patch(oid), "keep-body") {
+		t.Fatalf("stashes\n%s", r.stashList())
+	}
+}
+
+func TestRealGitPruneCancelAndDeclineDropNothing_Decline(t *testing.T) {
+	r := newPruneRepo(t)
+	oid := r.stash("keep", "keep-body\n")
+	p := newPrunePrompter(prunePickResult{values: []string{"stash@{0}"}})
+	p.decline = true
+	if err := runPrune(p, "stashes"); err != nil {
+		t.Fatal(err)
+	}
+	if !r.hasStash(oid) {
+		t.Fatal(r.stashList())
+	}
 }
 
 func TestRealGitPruneDefaultPhaseLeavesStashes(t *testing.T) {
@@ -197,19 +198,94 @@ type pruneGit struct {
 
 func newPruneRepo(t *testing.T) *pruneGit {
 	t.Helper()
+	return openPruneRepo(t, testenv.Template(t, "repo-prune-base", buildPruneBase))
+}
+
+func newPruneOrigin(t *testing.T) *pruneGit {
+	t.Helper()
+	root := testenv.Template(t, "repo-prune-origin", buildPruneOrigin)
+	return openPruneRepo(t, filepath.Join(root, "work"))
+}
+
+func newPruneOriginClone(t *testing.T) (*pruneGit, string) {
+	t.Helper()
+	root := testenv.Template(t, "repo-prune-origin-clone", buildPruneOriginClone)
+	return openPruneRepo(t, filepath.Join(root, "work")), filepath.Join(root, "other")
+}
+
+func openPruneRepo(t *testing.T, dir string) *pruneGit {
+	t.Helper()
 	testenv.UnsetRepoEnv(t)
-	dir := t.TempDir()
 	r := &pruneGit{t: t, dir: dir}
-	r.git("init", "-q", "-b", "main")
-	r.git("config", "user.email", "t@example.com")
-	r.git("config", "user.name", "Test")
-	r.write("f", "base\n")
-	r.git("add", "f")
-	r.git("commit", "-q", "-m", "base")
 	t.Chdir(dir)
 	git.Use(git.RealRunner{})
 	t.Cleanup(func() { git.Use(git.RealRunner{}) })
 	return r
+}
+
+func buildPruneBase(dir string) error {
+	if err := pruneGitBuild(dir, "init", "-q", "-b", "main"); err != nil {
+		return err
+	}
+	if err := pruneGitBuild(dir, "config", "user.email", "t@example.com"); err != nil {
+		return err
+	}
+	if err := pruneGitBuild(dir, "config", "user.name", "Test"); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "f"), []byte("base\n"), 0o644); err != nil {
+		return err
+	}
+	if err := pruneGitBuild(dir, "add", "f"); err != nil {
+		return err
+	}
+	return pruneGitBuild(dir, "commit", "-q", "-m", "base")
+}
+
+func buildPruneOrigin(dir string) error {
+	work := filepath.Join(dir, "work")
+	origin := filepath.Join(dir, "origin.git")
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		return err
+	}
+	if err := buildPruneBase(work); err != nil {
+		return err
+	}
+	if err := pruneGitBuild(dir, "init", "--bare", "-q", origin); err != nil {
+		return err
+	}
+	if err := pruneGitBuild(work, "remote", "add", "origin", origin); err != nil {
+		return err
+	}
+	return pruneGitBuild(work, "push", "-q", "-u", "origin", "HEAD:main")
+}
+
+func buildPruneOriginClone(dir string) error {
+	if err := buildPruneOrigin(dir); err != nil {
+		return err
+	}
+	other := filepath.Join(dir, "other")
+	origin := filepath.Join(dir, "origin.git")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		return err
+	}
+	if err := pruneGitBuild(other, "clone", "-q", origin, "."); err != nil {
+		return err
+	}
+	if err := pruneGitBuild(other, "config", "user.email", "t@example.com"); err != nil {
+		return err
+	}
+	return pruneGitBuild(other, "config", "user.name", "Test")
+}
+
+func pruneGitBuild(dir string, args ...string) error {
+	cmd := testenv.Command(dir, args...)
+	cmd.Env = append(cmd.Env, "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=t@example.com")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("git %s: %w\n%s", strings.Join(args, " "), err, out)
+	}
+	return nil
 }
 
 func (r *pruneGit) stash(msg, body string) string {
@@ -447,15 +523,7 @@ func TestPrunePhaseCancelStillCarries(t *testing.T) {
 }
 
 func TestPruneDiscardRefusesStagedAdditionFromUpstream(t *testing.T) {
-	r := newPruneRepo(t)
-	remote := t.TempDir()
-	r.git("init", "--bare", "-q", remote)
-	r.git("remote", "add", "origin", remote)
-	r.git("push", "-q", "-u", "origin", "HEAD:main")
-	other := t.TempDir()
-	gitIn(t, other, "clone", "-q", remote, ".")
-	gitIn(t, other, "config", "user.email", "t@example.com")
-	gitIn(t, other, "config", "user.name", "Test")
+	r, other := newPruneOriginClone(t)
 	if err := os.WriteFile(filepath.Join(other, "P"), []byte("upstream\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -492,90 +560,88 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func TestPruneDiscardKeepsUntrackedAndRefusesObstructions(t *testing.T) {
-	t.Run("tracked edit and untracked file", func(t *testing.T) {
-		r := newPruneRepo(t)
-		r.git("checkout", "-q", "-b", "feature")
-		r.write("g", "kept\n")
-		r.git("add", "g")
-		r.git("commit", "-q", "-m", "keep feature")
-		r.write("f", "dirty\n")
-		r.write("extra", "stay\n")
-		r.write("added", "new\n")
-		r.git("add", "added")
-		if err := runPruneGit(t, prompt.NewNonInteractive(), "discard", "worktrees"); err != nil {
-			t.Fatal(err)
-		}
-		if r.head() != "main" || r.read("f") != "base\n" || r.read("extra") != "stay\n" || r.read("added") != "new\n" {
-			t.Fatalf("head %s f %q extra %q added %q", r.head(), r.read("f"), r.read("extra"), r.read("added"))
-		}
-		if !strings.Contains(r.git("status", "--porcelain"), "?? added") || !strings.Contains(r.git("status", "--porcelain"), "?? extra") {
-			t.Fatalf("status %s", r.git("status", "--porcelain"))
-		}
-	})
-	t.Run("untracked file the default branch tracks", func(t *testing.T) {
-		r := newPruneRepo(t)
-		r.write("g", "tracked\n")
-		r.git("add", "g")
-		r.git("commit", "-q", "-m", "track g")
-		r.git("checkout", "-q", "-b", "feature")
-		r.git("rm", "g")
-		r.git("commit", "-q", "-m", "drop g")
-		r.write("g", "mine\n")
-		r.write("f", "dirty\n")
-		buf := capturePrune(t)
-		err := runPruneGit(t, prompt.NewNonInteractive(), "discard", "local")
-		assertWorkflow(t, err)
-		if !strings.Contains(buf.String(), "g") || !strings.Contains(buf.String(), "left in place") {
-			t.Fatalf("out=%q", buf.String())
-		}
-		if r.head() != "feature" || r.read("g") != "mine\n" || r.read("f") != "dirty\n" || r.stashList() != "" {
-			t.Fatalf("head %s g %q", r.head(), r.read("g"))
-		}
-	})
+func TestPruneDiscardKeepsUntrackedAndRefusesObstructions_TrackedEditAndUntrackedFile(t *testing.T) {
+	r := newPruneRepo(t)
+	r.git("checkout", "-q", "-b", "feature")
+	r.write("g", "kept\n")
+	r.git("add", "g")
+	r.git("commit", "-q", "-m", "keep feature")
+	r.write("f", "dirty\n")
+	r.write("extra", "stay\n")
+	r.write("added", "new\n")
+	r.git("add", "added")
+	if err := runPruneGit(t, prompt.NewNonInteractive(), "discard", "worktrees"); err != nil {
+		t.Fatal(err)
+	}
+	if r.head() != "main" || r.read("f") != "base\n" || r.read("extra") != "stay\n" || r.read("added") != "new\n" {
+		t.Fatalf("head %s f %q extra %q added %q", r.head(), r.read("f"), r.read("extra"), r.read("added"))
+	}
+	if !strings.Contains(r.git("status", "--porcelain"), "?? added") || !strings.Contains(r.git("status", "--porcelain"), "?? extra") {
+		t.Fatalf("status %s", r.git("status", "--porcelain"))
+	}
 }
 
-func TestPruneIgnoredAndUntrackedCollisionsAreRefused(t *testing.T) {
-	t.Run("ignored", func(t *testing.T) {
-		r := newPruneRepo(t)
-		r.write("x.log", "tracked\n")
-		r.git("add", "x.log")
-		r.git("commit", "-q", "-m", "log")
-		r.git("checkout", "-q", "-b", "feature")
-		r.git("rm", "x.log")
-		r.write(".gitignore", "*.log\n")
-		r.git("add", ".gitignore")
-		r.git("commit", "-q", "-m", "ignore")
-		r.write("x.log", "mine\n")
-		buf := capturePrune(t)
-		err := runPruneGit(t, prompt.NewNonInteractive(), "", "local")
-		assertWorkflow(t, err)
-		if !strings.Contains(buf.String(), "x.log") {
-			t.Fatalf("out=%q", buf.String())
-		}
-		if r.head() != "feature" || r.read("x.log") != "mine\n" || r.stashList() != "" {
-			t.Fatalf("head %s stash %q", r.head(), r.stashList())
-		}
-	})
-	t.Run("carry untracked", func(t *testing.T) {
-		r := newPruneRepo(t)
-		r.write("g", "tracked\n")
-		r.git("add", "g")
-		r.git("commit", "-q", "-m", "track g")
-		r.git("checkout", "-q", "-b", "feature")
-		r.git("rm", "g")
-		r.git("commit", "-q", "-m", "drop g")
-		r.write("g", "mine\n")
-		buf := capturePrune(t)
-		err := runPruneGit(t, prompt.NewNonInteractive(), "carry", "local")
-		assertWorkflow(t, err)
-		if !strings.Contains(buf.String(), "g") {
-			t.Fatalf("out=%q", buf.String())
-		}
-		if r.head() != "feature" || r.read("g") != "mine\n" || r.stashList() != "" {
-			t.Fatalf("head %s stash %q", r.head(), r.stashList())
-		}
-	})
+func TestPruneDiscardKeepsUntrackedAndRefusesObstructions_UntrackedFileTheDefaultBranchTracks(t *testing.T) {
+	r := newPruneRepo(t)
+	r.write("g", "tracked\n")
+	r.git("add", "g")
+	r.git("commit", "-q", "-m", "track g")
+	r.git("checkout", "-q", "-b", "feature")
+	r.git("rm", "g")
+	r.git("commit", "-q", "-m", "drop g")
+	r.write("g", "mine\n")
+	r.write("f", "dirty\n")
+	buf := capturePrune(t)
+	err := runPruneGit(t, prompt.NewNonInteractive(), "discard", "local")
+	assertWorkflow(t, err)
+	if !strings.Contains(buf.String(), "g") || !strings.Contains(buf.String(), "left in place") {
+		t.Fatalf("out=%q", buf.String())
+	}
+	if r.head() != "feature" || r.read("g") != "mine\n" || r.read("f") != "dirty\n" || r.stashList() != "" {
+		t.Fatalf("head %s g %q", r.head(), r.read("g"))
+	}
+}
+
+func TestPruneIgnoredAndUntrackedCollisionsAreRefused_Ignored(t *testing.T) {
+	r := newPruneRepo(t)
+	r.write("x.log", "tracked\n")
+	r.git("add", "x.log")
+	r.git("commit", "-q", "-m", "log")
+	r.git("checkout", "-q", "-b", "feature")
+	r.git("rm", "x.log")
+	r.write(".gitignore", "*.log\n")
+	r.git("add", ".gitignore")
+	r.git("commit", "-q", "-m", "ignore")
+	r.write("x.log", "mine\n")
+	buf := capturePrune(t)
+	err := runPruneGit(t, prompt.NewNonInteractive(), "", "local")
+	assertWorkflow(t, err)
+	if !strings.Contains(buf.String(), "x.log") {
+		t.Fatalf("out=%q", buf.String())
+	}
+	if r.head() != "feature" || r.read("x.log") != "mine\n" || r.stashList() != "" {
+		t.Fatalf("head %s stash %q", r.head(), r.stashList())
+	}
+}
+
+func TestPruneIgnoredAndUntrackedCollisionsAreRefused_CarryUntracked(t *testing.T) {
+	r := newPruneRepo(t)
+	r.write("g", "tracked\n")
+	r.git("add", "g")
+	r.git("commit", "-q", "-m", "track g")
+	r.git("checkout", "-q", "-b", "feature")
+	r.git("rm", "g")
+	r.git("commit", "-q", "-m", "drop g")
+	r.write("g", "mine\n")
+	buf := capturePrune(t)
+	err := runPruneGit(t, prompt.NewNonInteractive(), "carry", "local")
+	assertWorkflow(t, err)
+	if !strings.Contains(buf.String(), "g") {
+		t.Fatalf("out=%q", buf.String())
+	}
+	if r.head() != "feature" || r.read("g") != "mine\n" || r.stashList() != "" {
+		t.Fatalf("head %s stash %q", r.head(), r.stashList())
+	}
 }
 
 func TestRealGitPruneStashesKeepsTheCurrentBackup(t *testing.T) {
@@ -747,11 +813,7 @@ func (stashNameCancel) String(string, string) (string, error) {
 }
 
 func TestPruneStashNameCancelDoesNotFetch(t *testing.T) {
-	r := newPruneRepo(t)
-	remote := t.TempDir()
-	r.git("init", "--bare", "-q", remote)
-	r.git("remote", "add", "origin", remote)
-	r.git("push", "-q", "-u", "origin", "HEAD:main")
+	r := newPruneOrigin(t)
 	r.git("checkout", "-q", "-b", "gone")
 	r.git("push", "-q", "origin", "gone")
 	r.git("checkout", "-q", "main")
@@ -773,15 +835,7 @@ func TestPruneStashNameCancelDoesNotFetch(t *testing.T) {
 }
 
 func TestPruneCarryRefusesStagedAdditionFromUpstream(t *testing.T) {
-	r := newPruneRepo(t)
-	remote := t.TempDir()
-	r.git("init", "--bare", "-q", remote)
-	r.git("remote", "add", "origin", remote)
-	r.git("push", "-q", "-u", "origin", "HEAD:main")
-	other := t.TempDir()
-	gitIn(t, other, "clone", "-q", remote, ".")
-	gitIn(t, other, "config", "user.email", "t@example.com")
-	gitIn(t, other, "config", "user.name", "Test")
+	r, other := newPruneOriginClone(t)
 	if err := os.WriteFile(filepath.Join(other, "P"), []byte("upstream\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
